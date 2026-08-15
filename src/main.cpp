@@ -57,6 +57,12 @@
 #include <cstdarg>
 #include <unordered_map>
 
+#include "app/AppTypes.h"
+#include "config/AppPaths.h"
+#include "config/AppSettings.h"
+#include "config/SettingsStore.h"
+#include "diagnostics/Logger.h"
+
 // -----------------------------------------------------------------------------
 // Minimal Sample Grabber declarations.
 // qedit.h is no longer shipped in modern Windows SDKs, so the interfaces and
@@ -90,151 +96,6 @@ static const CLSID CLSID_NullRenderer =
 // on a legacy Windows Media codec library.
 static const GUID kMediaSubtypeAvc1 =
 {0x31435641,0x0000,0x0010,{0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71}};
-
-// -----------------------------------------------------------------------------
-// User-tested settings.
-// -----------------------------------------------------------------------------
-
-constexpr wchar_t kCaptureName[] = L"AVerMedia HD Capture GC573 1";
-constexpr wchar_t kAudioPinName[] = L"Audio";
-constexpr wchar_t kVideoPinName[] = L"Video";
-
-constexpr int kSampleRate = 48000;
-constexpr int kChannels = 2;
-constexpr int kBitsPerSample = 16;
-constexpr wchar_t kAppVersionLabel[] = L"v1.0.6.2 Beta";
-
-constexpr int kRecommendedCaptureBufferMs = 20;
-constexpr int kMaximumVolumePercent = 200;
-static constexpr int kWasapiBufferOptionsMs[] = {5, 10, 15, 20, 30, 40};
-constexpr int kRecommendedWasapiBufferMs = 20;
-static constexpr int kPcmQueueOptionsMs[] = {10, 15, 20, 30};
-constexpr int kLowestPcmQueueMs = 10;
-
-enum class AudioMode {
-    WasapiShared,
-    WasapiExclusive,
-};
-
-enum class DriftCorrectionMode {
-    Off,
-    Resample,
-};
-
-enum class VolumeHudPosition {
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-};
-
-enum class VideoPreset {
-    R1920x1080,
-    R2560x1440,
-    R3840x2160,
-};
-
-enum class PresentationMode {
-    AllowTearing,
-    VSync,
-};
-
-enum class ScalingMode {
-    Smooth,
-    Sharp,
-};
-
-enum class VideoPixelFormat {
-    Auto,
-    Nv12,
-    Yuy2,
-    Mjpeg,
-    H264,
-    Mpeg4,
-};
-
-enum class UiLanguage {
-    Auto,
-    Korean,
-    English,
-};
-
-enum class InternalCaptureAudioState {
-    Checking,
-    Available,
-    SeparateDeviceNeeded,
-    Unknown,
-};
-
-struct CaptureDeviceInfo {
-    std::wstring id;
-    std::wstring name;
-};
-
-struct AudioEndpointInfo {
-    std::wstring id;
-    std::wstring name;
-    bool isDefault = false;
-};
-
-struct PixelFormatSupport {
-    VideoPixelFormat format = VideoPixelFormat::Auto;
-    int selectedFps = 0;
-};
-
-struct InternalCaptureAudioProbe {
-    InternalCaptureAudioState state = InternalCaptureAudioState::Checking;
-    HRESULT result = S_OK;
-};
-
-struct AppSettings {
-    UiLanguage uiLanguage = UiLanguage::Auto;
-    AudioMode audioMode = AudioMode::WasapiShared;
-    int wasapiBufferMs = kRecommendedWasapiBufferMs;
-    UINT32 wasapiSharedPeriodFrames = 0;
-    DriftCorrectionMode driftCorrection = DriftCorrectionMode::Off;
-    int pcmQueueTargetMs = kLowestPcmQueueMs;
-    int volumePercent = 100;
-    bool allowVolumeBoost = false;
-    VolumeHudPosition volumeHudPosition = VolumeHudPosition::TopLeft;
-    bool muteWhenBackground = false;
-    PresentationMode presentationMode = PresentationMode::AllowTearing;
-    ScalingMode scalingMode = ScalingMode::Smooth;
-    VideoPreset videoPreset = VideoPreset::R1920x1080;
-    VideoPixelFormat pixelFormat = VideoPixelFormat::Auto;
-    int videoFrameRate = 0;
-    std::wstring captureDeviceId;
-    // Empty means: use an audio pin on the video filter when available, then
-    // try a clearly matching DirectShow audio-capture filter.
-    std::wstring captureAudioDeviceId;
-    std::wstring audioOutputDeviceId;
-    bool saveLog = false;
-    bool showDiagnosticConsole = false;
-    bool skipStartupSettings = false;
-    bool pixelPerfect = true;
-    bool relativeWindowSize = false;
-    int relativeWindowScalePpm = 0;
-    bool borderlessWindow = false;
-    bool windowSnap = true;
-    bool hasWindowPosition = false;
-    int windowX = 0;
-    int windowY = 0;
-    std::wstring monitorDevice;
-};
-
-struct VideoPresetInfo {
-    VideoPreset preset;
-    int width;
-    int height;
-    int framerate;
-    const wchar_t* label;
-};
-
-static constexpr VideoPresetInfo kVideoPresets[] = {
-    {VideoPreset::R1920x1080, 1920, 1080, 120, L"1920 x 1080"},
-    {VideoPreset::R2560x1440, 2560, 1440, 120, L"2560 x 1440"},
-    {VideoPreset::R3840x2160, 3840, 2160, 60, L"3840 x 2160"},
-};
 
 static AppSettings g_settings{};
 
@@ -441,8 +302,6 @@ static std::wstring g_activeAudioOutputName = L"Windows 기본 장치";
 static std::atomic<int> g_activePixelFormat{
     static_cast<int>(VideoPixelFormat::Nv12)};
 static std::atomic<uint64_t> g_defaultAudioEndpointGeneration{0};
-static FILE* g_savedLogFile = nullptr;
-static std::mutex g_logMutex;
 static std::mutex g_activeAudioOutputMutex;
 
 // -----------------------------------------------------------------------------
@@ -452,23 +311,6 @@ static std::mutex g_activeAudioOutputMutex;
 template<class T>
 static void SafeRelease(T*& p) {
     if (p) { p->Release(); p = nullptr; }
-}
-
-static int TeeFwprintf(FILE* stream, const wchar_t* format, ...) {
-    std::lock_guard<std::mutex> lock(g_logMutex);
-    va_list args;
-    va_start(args, format);
-    va_list fileArgs;
-    va_copy(fileArgs, args);
-    const int result = vfwprintf(stream, format, args);
-    fflush(stream);
-    if (g_savedLogFile && g_savedLogFile != stream) {
-        vfwprintf(g_savedLogFile, format, fileArgs);
-        fflush(g_savedLogFile);
-    }
-    va_end(fileArgs);
-    va_end(args);
-    return result;
 }
 
 #define fwprintf TeeFwprintf
@@ -552,21 +394,6 @@ static void FreeMediaType(AM_MEDIA_TYPE& mt) {
         mt.pUnk->Release();
         mt.pUnk = nullptr;
     }
-}
-
-static std::wstring HrText(HRESULT hr) {
-    wchar_t* msg = nullptr;
-    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                   FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, hr, 0,
-                   reinterpret_cast<LPWSTR>(&msg), 0, nullptr);
-    std::wstring out = msg ? msg : L"(unknown HRESULT)";
-    if (msg) LocalFree(msg);
-    return out;
-}
-
-static void LogHr(const wchar_t* where, HRESULT hr) {
-    fwprintf(stderr, L"%s failed: 0x%08X %s\n",
-             where, static_cast<unsigned>(hr), HrText(hr).c_str());
 }
 
 static WAVEFORMATEX PcmOutputFormat() {
@@ -678,85 +505,9 @@ static AudioClient3Support ProbeAudioClient3Support(
     return support;
 }
 
-static std::wstring AppDirectory() {
-    wchar_t path[MAX_PATH]{};
-    const DWORD n = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
-    if (!n || n >= ARRAYSIZE(path)) return L".";
-
-    std::wstring dir(path, n);
-    const size_t slash = dir.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) return L".";
-    dir.resize(slash);
-    return dir;
-}
-
-// User-writable data belongs in LocalAppData so an installation under
-// Program Files does not require elevation and portable copies do not mix
-// machine-specific settings into the application directory.
-static std::wstring UserDataDirectory() {
-    static const std::wstring directory = [] {
-        wchar_t buffer[32768]{};
-        const DWORD length = GetEnvironmentVariableW(
-            L"LOCALAPPDATA", buffer, ARRAYSIZE(buffer));
-        if (length > 0 && length < ARRAYSIZE(buffer)) {
-            return std::wstring(buffer, length) +
-                   L"\\LowLatencyCaptureViewer";
-        }
-        return AppDirectory();
-    }();
-    return directory;
-}
-
-static std::wstring LogDirectory() {
-    return UserDataDirectory() + L"\\logs";
-}
-
-static void EnsureUserDataDirectory() {
-    CreateDirectoryW(UserDataDirectory().c_str(), nullptr);
-}
-
-static void MigrateLegacySettings() {
-    EnsureUserDataDirectory();
-    const std::wstring destination = UserDataDirectory() + L"\\settings.ini";
-    const std::wstring legacy = AppDirectory() + L"\\settings.ini";
-    if (_wcsicmp(destination.c_str(), legacy.c_str()) == 0) return;
-    const DWORD destinationAttributes = GetFileAttributesW(destination.c_str());
-    const DWORD legacyAttributes = GetFileAttributesW(legacy.c_str());
-    if (destinationAttributes == INVALID_FILE_ATTRIBUTES &&
-        legacyAttributes != INVALID_FILE_ATTRIBUTES &&
-        (legacyAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        // Keep the old file in place so a portable copy remains recoverable.
-        CopyFileW(legacy.c_str(), destination.c_str(), FALSE);
-    }
-}
-
-static void OpenSavedLog() {
-    if (!g_settings.saveLog || g_savedLogFile) return;
-    EnsureUserDataDirectory();
-    const std::wstring directory = LogDirectory();
-    CreateDirectoryW(directory.c_str(), nullptr);
-    SYSTEMTIME time{};
-    GetLocalTime(&time);
-    wchar_t name[96]{};
-    swprintf_s(name, L"LowLatencyCapture_%04u%02u%02u_%02u%02u%02u.log",
-               time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute,
-               time.wSecond);
-    const std::wstring path = directory + L"\\" + name;
-    FILE* file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"wt, ccs=UTF-8") == 0 && file) {
-        g_savedLogFile = file;
-        fwprintf(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
-    }
-}
-
-static void CloseSavedLog() {
-    std::lock_guard<std::mutex> lock(g_logMutex);
-    if (g_savedLogFile) {
-        fclose(g_savedLogFile);
-        g_savedLogFile = nullptr;
-    }
-}
-
+// -----------------------------------------------------------------------------
+// Lock-protected PCM ring buffer.
+// -----------------------------------------------------------------------------
 static std::wstring MonikerDisplayName(IMoniker* moniker) {
     if (!moniker) return {};
     IBindCtx* bindContext = nullptr;
@@ -918,8 +669,6 @@ static int RequestedVideoFrameRate() {
                : CurrentVideoPreset().framerate;
 }
 
-static constexpr int kRelativeScaleUnit = 1'000'000;
-
 static int RelativeScaleForMonitor(HMONITOR monitor) {
     MONITORINFO info{sizeof(info)};
     if (!monitor || !GetMonitorInfoW(monitor, &info)) return 0;
@@ -937,333 +686,7 @@ static int RelativeScaleForMonitor(HMONITOR monitor) {
                       kRelativeScaleUnit / 4, kRelativeScaleUnit);
 }
 
-static std::wstring SettingsPath() {
-    return UserDataDirectory() + L"\\settings.ini";
-}
 
-static void LoadSettings() {
-    MigrateLegacySettings();
-    const std::wstring path = SettingsPath();
-    wchar_t language[16]{};
-    wchar_t audio[32]{};
-    wchar_t bufferMs[16]{};
-    wchar_t sharedPeriodFrames[16]{};
-    wchar_t driftCorrection[32]{};
-    wchar_t pcmQueueTargetMs[16]{};
-    wchar_t volume[16]{};
-    wchar_t allowVolumeBoost[8]{};
-    wchar_t volumeHudPosition[32]{};
-    wchar_t muteWhenBackground[8]{};
-    wchar_t audioOutputDeviceId[1024]{};
-    wchar_t resolution[32]{};
-    wchar_t captureDeviceId[1024]{};
-    wchar_t captureAudioDeviceId[1024]{};
-    wchar_t pixelFormat[32]{};
-    wchar_t frameRate[16]{};
-    wchar_t presentation[32]{};
-    wchar_t pixelPerfect[8]{};
-    wchar_t relativeWindowSize[8]{};
-    wchar_t relativeWindowScale[16]{};
-    wchar_t borderlessWindow[8]{};
-    wchar_t windowSnap[8]{};
-    wchar_t windowX[32]{};
-    wchar_t windowY[32]{};
-    wchar_t monitorDevice[64]{};
-    wchar_t saveLog[8]{};
-    wchar_t showDiagnosticConsole[8]{};
-    wchar_t skipStartupSettings[8]{};
-
-    GetPrivateProfileStringW(L"General", L"Language", L"Auto", language,
-                             ARRAYSIZE(language), path.c_str());
-    GetPrivateProfileStringW(L"General", L"SkipStartupSettings", L"0",
-                             skipStartupSettings,
-                             ARRAYSIZE(skipStartupSettings), path.c_str());
-
-    GetPrivateProfileStringW(L"Audio", L"Mode", L"Shared", audio,
-                             ARRAYSIZE(audio), path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"BufferMs", L"20", bufferMs,
-                             ARRAYSIZE(bufferMs), path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"SharedPeriodFrames", L"0",
-                             sharedPeriodFrames, ARRAYSIZE(sharedPeriodFrames),
-                             path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"DriftCorrection", L"Off",
-                             driftCorrection, ARRAYSIZE(driftCorrection),
-                             path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"PcmQueueTargetMs", L"",
-                             pcmQueueTargetMs, ARRAYSIZE(pcmQueueTargetMs),
-                             path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"Volume", L"100", volume,
-                             ARRAYSIZE(volume), path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"AllowVolumeBoost", L"0",
-                             allowVolumeBoost, ARRAYSIZE(allowVolumeBoost),
-                             path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"VolumeHudPosition", L"TopLeft",
-                             volumeHudPosition,
-                             ARRAYSIZE(volumeHudPosition), path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"MuteWhenBackground", L"0",
-                             muteWhenBackground,
-                             ARRAYSIZE(muteWhenBackground), path.c_str());
-    GetPrivateProfileStringW(L"Audio", L"OutputDeviceId", L"",
-                             audioOutputDeviceId,
-                             ARRAYSIZE(audioOutputDeviceId), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"Resolution", L"1920x1080", resolution,
-                             ARRAYSIZE(resolution), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"CaptureDeviceId", L"",
-                             captureDeviceId, ARRAYSIZE(captureDeviceId),
-                             path.c_str());
-    GetPrivateProfileStringW(L"Video", L"CaptureAudioDeviceId", L"",
-                             captureAudioDeviceId,
-                             ARRAYSIZE(captureAudioDeviceId), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"PixelFormat", L"Auto",
-                             pixelFormat, ARRAYSIZE(pixelFormat), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"FrameRate", L"0", frameRate,
-                             ARRAYSIZE(frameRate), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"Presentation", L"AllowTearing",
-                             presentation, ARRAYSIZE(presentation), path.c_str());
-    wchar_t scaling[32]{};
-    GetPrivateProfileStringW(L"Video", L"Scaling", L"Smooth",
-                             scaling, ARRAYSIZE(scaling), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"PixelPerfect", L"1", pixelPerfect,
-                             ARRAYSIZE(pixelPerfect), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"RelativeWindowSize", L"0",
-                             relativeWindowSize,
-                             ARRAYSIZE(relativeWindowSize), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"RelativeWindowScalePpm", L"0",
-                             relativeWindowScale,
-                             ARRAYSIZE(relativeWindowScale), path.c_str());
-    GetPrivateProfileStringW(L"Video", L"BorderlessWindow", L"0", borderlessWindow,
-                             ARRAYSIZE(borderlessWindow), path.c_str());
-    GetPrivateProfileStringW(L"Window", L"Snap", L"1", windowSnap,
-                             ARRAYSIZE(windowSnap), path.c_str());
-    GetPrivateProfileStringW(L"Window", L"X", L"", windowX,
-                             ARRAYSIZE(windowX), path.c_str());
-    GetPrivateProfileStringW(L"Window", L"Y", L"", windowY,
-                             ARRAYSIZE(windowY), path.c_str());
-    GetPrivateProfileStringW(L"Window", L"Monitor", L"", monitorDevice,
-                             ARRAYSIZE(monitorDevice), path.c_str());
-    GetPrivateProfileStringW(L"Diagnostics", L"SaveLog", L"0", saveLog,
-                             ARRAYSIZE(saveLog), path.c_str());
-    GetPrivateProfileStringW(L"Diagnostics", L"ShowConsole", L"0",
-                             showDiagnosticConsole,
-                             ARRAYSIZE(showDiagnosticConsole), path.c_str());
-
-    if (_wcsicmp(language, L"English") == 0) {
-        g_settings.uiLanguage = UiLanguage::English;
-    } else if (_wcsicmp(language, L"Korean") == 0) {
-        g_settings.uiLanguage = UiLanguage::Korean;
-    } else {
-        g_settings.uiLanguage = UiLanguage::Auto;
-    }
-
-    g_settings.audioMode = (_wcsicmp(audio, L"Exclusive") == 0)
-                               ? AudioMode::WasapiExclusive
-                               : AudioMode::WasapiShared;
-    const int requestedBufferMs = static_cast<int>(wcstol(bufferMs, nullptr, 10));
-    g_settings.wasapiBufferMs = kRecommendedWasapiBufferMs;
-    for (const int option : kWasapiBufferOptionsMs) {
-        if (requestedBufferMs == option) {
-            g_settings.wasapiBufferMs = option;
-            break;
-        }
-    }
-    g_settings.wasapiSharedPeriodFrames =
-        static_cast<UINT32>(wcstoul(sharedPeriodFrames, nullptr, 10));
-    g_settings.driftCorrection =
-        _wcsicmp(driftCorrection, L"Resample") == 0
-            ? DriftCorrectionMode::Resample
-            : DriftCorrectionMode::Off;
-    // v0.13 and older implicitly used 20 ms with resampling and the first
-    // available 10 ms packet without it. Preserve that behavior when the new
-    // independent key is absent.
-    g_settings.pcmQueueTargetMs =
-        g_settings.driftCorrection == DriftCorrectionMode::Resample
-            ? 20 : kLowestPcmQueueMs;
-    if (pcmQueueTargetMs[0]) {
-        const int requestedQueueMs = static_cast<int>(
-            wcstol(pcmQueueTargetMs, nullptr, 10));
-        for (const int option : kPcmQueueOptionsMs) {
-            if (requestedQueueMs == option) {
-                g_settings.pcmQueueTargetMs = option;
-                break;
-            }
-        }
-    }
-    g_settings.allowVolumeBoost =
-        wcstol(allowVolumeBoost, nullptr, 10) != 0;
-    const int loadedVolume = std::clamp(
-        static_cast<int>(wcstol(volume, nullptr, 10)), 0,
-        g_settings.allowVolumeBoost ? kMaximumVolumePercent : 100);
-    g_settings.volumePercent =
-        std::clamp(((loadedVolume + 2) / 5) * 5, 0,
-                   g_settings.allowVolumeBoost ? kMaximumVolumePercent : 100);
-    if (_wcsicmp(volumeHudPosition, L"TopRight") == 0) {
-        g_settings.volumeHudPosition = VolumeHudPosition::TopRight;
-    } else if (_wcsicmp(volumeHudPosition, L"BottomLeft") == 0) {
-        g_settings.volumeHudPosition = VolumeHudPosition::BottomLeft;
-    } else if (_wcsicmp(volumeHudPosition, L"BottomRight") == 0) {
-        g_settings.volumeHudPosition = VolumeHudPosition::BottomRight;
-    } else {
-        g_settings.volumeHudPosition = VolumeHudPosition::TopLeft;
-    }
-    g_settings.muteWhenBackground =
-        wcstol(muteWhenBackground, nullptr, 10) != 0;
-    g_volumePercent.store(g_settings.volumePercent,
-                          std::memory_order_release);
-    g_settings.presentationMode = (_wcsicmp(presentation, L"VSync") == 0)
-                                      ? PresentationMode::VSync
-                                      : PresentationMode::AllowTearing;
-    g_settings.scalingMode = (_wcsicmp(scaling, L"Sharp") == 0)
-        ? ScalingMode::Sharp : ScalingMode::Smooth;
-    g_settings.audioOutputDeviceId = audioOutputDeviceId;
-    g_settings.captureDeviceId = captureDeviceId;
-    g_settings.captureAudioDeviceId = captureAudioDeviceId;
-    if (_wcsicmp(pixelFormat, L"NV12") == 0) {
-        g_settings.pixelFormat = VideoPixelFormat::Nv12;
-    } else if (_wcsicmp(pixelFormat, L"YUY2") == 0) {
-        g_settings.pixelFormat = VideoPixelFormat::Yuy2;
-    } else if (_wcsicmp(pixelFormat, L"MJPEG") == 0) {
-        g_settings.pixelFormat = VideoPixelFormat::Mjpeg;
-    } else if (_wcsicmp(pixelFormat, L"H.264") == 0 ||
-               _wcsicmp(pixelFormat, L"H264") == 0) {
-        g_settings.pixelFormat = VideoPixelFormat::H264;
-    } else if (_wcsicmp(pixelFormat, L"MPEG-4") == 0 ||
-               _wcsicmp(pixelFormat, L"MP4V") == 0) {
-        g_settings.pixelFormat = VideoPixelFormat::Mpeg4;
-    } else {
-        g_settings.pixelFormat = VideoPixelFormat::Auto;
-    }
-    const int savedFrameRate = static_cast<int>(
-        wcstol(frameRate, nullptr, 10));
-    g_settings.videoFrameRate = savedFrameRate > 0 ? savedFrameRate : 0;
-    g_settings.saveLog = wcstol(saveLog, nullptr, 10) != 0;
-    g_settings.showDiagnosticConsole =
-        wcstol(showDiagnosticConsole, nullptr, 10) != 0;
-    g_settings.skipStartupSettings =
-        wcstol(skipStartupSettings, nullptr, 10) != 0;
-
-    if (_wcsicmp(resolution, L"1920x1080") == 0) {
-        g_settings.videoPreset = VideoPreset::R1920x1080;
-    } else if (_wcsicmp(resolution, L"3840x2160") == 0) {
-        g_settings.videoPreset = VideoPreset::R3840x2160;
-    } else {
-        g_settings.videoPreset = VideoPreset::R2560x1440;
-    }
-    g_settings.pixelPerfect = (wcstol(pixelPerfect, nullptr, 10) != 0);
-    g_settings.relativeWindowSize =
-        (wcstol(relativeWindowSize, nullptr, 10) != 0);
-    g_settings.relativeWindowScalePpm = std::clamp(
-        static_cast<int>(wcstol(relativeWindowScale, nullptr, 10)),
-        0, kRelativeScaleUnit);
-    g_settings.borderlessWindow = (wcstol(borderlessWindow, nullptr, 10) != 0);
-    g_settings.windowSnap = (wcstol(windowSnap, nullptr, 10) != 0);
-    if (windowX[0] && windowY[0]) {
-        g_settings.hasWindowPosition = true;
-        g_settings.windowX = static_cast<int>(wcstol(windowX, nullptr, 10));
-        g_settings.windowY = static_cast<int>(wcstol(windowY, nullptr, 10));
-        g_settings.monitorDevice = monitorDevice;
-    }
-}
-
-static void SaveSettings() {
-    EnsureUserDataDirectory();
-    const std::wstring path = SettingsPath();
-    const wchar_t* language = L"Auto";
-    if (g_settings.uiLanguage == UiLanguage::Korean) language = L"Korean";
-    if (g_settings.uiLanguage == UiLanguage::English) language = L"English";
-    WritePrivateProfileStringW(L"General", L"Language", language,
-                               path.c_str());
-    WritePrivateProfileStringW(L"General", L"SkipStartupSettings",
-                               g_settings.skipStartupSettings ? L"1" : L"0",
-                               path.c_str());
-    WritePrivateProfileStringW(
-        L"Audio", L"Mode",
-        g_settings.audioMode == AudioMode::WasapiExclusive ? L"Exclusive" : L"Shared",
-        path.c_str());
-    wchar_t bufferMs[16]{};
-    swprintf_s(bufferMs, L"%d", g_settings.wasapiBufferMs);
-    WritePrivateProfileStringW(L"Audio", L"BufferMs", bufferMs, path.c_str());
-    wchar_t sharedPeriodFrames[16]{};
-    swprintf_s(sharedPeriodFrames, L"%u", g_settings.wasapiSharedPeriodFrames);
-    WritePrivateProfileStringW(L"Audio", L"SharedPeriodFrames",
-                               sharedPeriodFrames, path.c_str());
-    WritePrivateProfileStringW(
-        L"Audio", L"DriftCorrection",
-        g_settings.driftCorrection == DriftCorrectionMode::Resample
-            ? L"Resample" : L"Off",
-        path.c_str());
-    wchar_t pcmQueueTargetMs[16]{};
-    swprintf_s(pcmQueueTargetMs, L"%d", g_settings.pcmQueueTargetMs);
-    WritePrivateProfileStringW(L"Audio", L"PcmQueueTargetMs",
-                               pcmQueueTargetMs, path.c_str());
-    wchar_t volume[16]{};
-    swprintf_s(volume, L"%d", g_settings.volumePercent);
-    WritePrivateProfileStringW(L"Audio", L"Volume", volume, path.c_str());
-    WritePrivateProfileStringW(L"Audio", L"AllowVolumeBoost",
-                               g_settings.allowVolumeBoost ? L"1" : L"0",
-                               path.c_str());
-    const wchar_t* hudPosition = L"TopLeft";
-    switch (g_settings.volumeHudPosition) {
-    case VolumeHudPosition::TopRight: hudPosition = L"TopRight"; break;
-    case VolumeHudPosition::BottomLeft: hudPosition = L"BottomLeft"; break;
-    case VolumeHudPosition::BottomRight: hudPosition = L"BottomRight"; break;
-    default: break;
-    }
-    WritePrivateProfileStringW(L"Audio", L"VolumeHudPosition", hudPosition,
-                               path.c_str());
-    WritePrivateProfileStringW(L"Audio", L"MuteWhenBackground",
-                               g_settings.muteWhenBackground ? L"1" : L"0",
-                               path.c_str());
-    WritePrivateProfileStringW(L"Audio", L"OutputDeviceId",
-                               g_settings.audioOutputDeviceId.c_str(),
-                               path.c_str());
-
-    const auto& video = CurrentVideoPreset();
-    wchar_t resolution[32]{};
-    swprintf_s(resolution, L"%dx%d", video.width, video.height);
-    WritePrivateProfileStringW(L"Video", L"Resolution", resolution, path.c_str());
-    WritePrivateProfileStringW(L"Video", L"CaptureDeviceId",
-                               g_settings.captureDeviceId.c_str(), path.c_str());
-    WritePrivateProfileStringW(L"Video", L"CaptureAudioDeviceId",
-                               g_settings.captureAudioDeviceId.c_str(),
-                               path.c_str());
-    WritePrivateProfileStringW(L"Video", L"PixelFormat",
-                               PixelFormatName(g_settings.pixelFormat),
-                               path.c_str());
-    wchar_t frameRate[16]{};
-    swprintf_s(frameRate, L"%d", g_settings.videoFrameRate);
-    WritePrivateProfileStringW(L"Video", L"FrameRate", frameRate,
-                               path.c_str());
-    WritePrivateProfileStringW(
-        L"Video", L"Presentation",
-        g_settings.presentationMode == PresentationMode::VSync
-            ? L"VSync" : L"AllowTearing",
-        path.c_str());
-    WritePrivateProfileStringW(
-        L"Video", L"Scaling",
-        g_settings.scalingMode == ScalingMode::Sharp ? L"Sharp" : L"Smooth",
-        path.c_str());
-    WritePrivateProfileStringW(L"Video", L"PixelPerfect",
-                               g_settings.pixelPerfect ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"Video", L"RelativeWindowSize",
-                               g_settings.relativeWindowSize ? L"1" : L"0",
-                               path.c_str());
-    wchar_t relativeScale[16]{};
-    swprintf_s(relativeScale, L"%d", g_settings.relativeWindowScalePpm);
-    WritePrivateProfileStringW(L"Video", L"RelativeWindowScalePpm",
-                               relativeScale, path.c_str());
-    WritePrivateProfileStringW(L"Video", L"BorderlessWindow",
-                               g_settings.borderlessWindow ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"Window", L"Snap",
-                               g_settings.windowSnap ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"Diagnostics", L"SaveLog",
-                               g_settings.saveLog ? L"1" : L"0",
-                               path.c_str());
-    WritePrivateProfileStringW(L"Diagnostics", L"ShowConsole",
-                               g_settings.showDiagnosticConsole ? L"1" : L"0",
-                               path.c_str());
-}
-
-// -----------------------------------------------------------------------------
 // Lock-protected PCM ring buffer.
 // The callback copies only the delivered PCM packet and never blocks capture.
 // -----------------------------------------------------------------------------
@@ -5274,7 +4697,7 @@ static void FinishSettingsDialog(HWND hwnd, SettingsDialogState* state, bool acc
             state->borderlessCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
         g_settings.windowSnap = SendMessageW(
             state->windowSnapCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        SaveSettings();
+        SaveSettings(g_settings);
     }
 
     state->accepted = accepted;
@@ -7200,7 +6623,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         if (!g_windowPositionPersisted) PersistWindowPosition(hwnd);
         g_settings.volumePercent =
             g_volumePercent.load(std::memory_order_acquire);
-        SaveSettings();
+        SaveSettings(g_settings);
         g_running.store(false);
         PostQuitMessage(0);
         return 0;
@@ -7236,7 +6659,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
         sizeof(commonControls), ICC_WIN95_CLASSES};
     InitCommonControlsEx(&commonControls);
 
-    LoadSettings();
+    g_settings = LoadSettings();
+    g_volumePercent.store(g_settings.volumePercent, std::memory_order_release);
     const bool smokeTest = commandLine &&
         wcsstr(commandLine, L"--smoke-test") != nullptr;
     const bool longSmokeTest = commandLine &&
@@ -7286,7 +6710,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
         _wfreopen_s(&f, L"CONOUT$", L"w", stdout);
         _wfreopen_s(&f, L"CONOUT$", L"w", stderr);
     }
-    if (!smokeTest) OpenSavedLog();
+    if (!smokeTest) OpenSavedLog(g_settings.saveLog);
     SetActiveAudioOutputName(ConfiguredAudioEndpointName(
         g_settings.audioOutputDeviceId));
 

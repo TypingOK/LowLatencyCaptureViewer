@@ -9,7 +9,37 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_executable(LowLatencyCaptureViewer
     src/main.cpp
     src/app.rc
+    src/config/AppPaths.cpp
+    src/config/SettingsStore.cpp
+    src/diagnostics/Logger.cpp
 )
+
+target_include_directories(LowLatencyCaptureViewer PRIVATE src)
+
+include(CTest)
+
+if (BUILD_TESTING)
+    add_executable(SettingsRoundTripTests
+        tests/SettingsRoundTrip.cpp
+        src/config/AppPaths.cpp
+        src/config/SettingsStore.cpp
+    )
+    set_target_properties(SettingsRoundTripTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_include_directories(SettingsRoundTripTests PRIVATE src)
+    target_compile_definitions(SettingsRoundTripTests PRIVATE
+        UNICODE
+        _UNICODE
+        WINVER=0x0A00
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(SettingsRoundTripTests PRIVATE shell32)
+    if (MSVC)
+        target_compile_options(SettingsRoundTripTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME SettingsRoundTripTests COMMAND SettingsRoundTripTests)
+endif()
 
 target_compile_definitions(LowLatencyCaptureViewer PRIVATE
     UNICODE
@@ -33,6 +63,7 @@ target_link_libraries(LowLatencyCaptureViewer PRIVATE
     d3dcompiler
     shcore
     comctl32
+    shell32
     mfplat
     mfuuid
 )

@@ -1,0 +1,97 @@
+#include "config/AppSettings.h"
+#include "config/SettingsStore.h"
+
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace {
+
+void Require(bool condition, const char* expression) {
+    if (!condition) {
+        std::fprintf(stderr, "Requirement failed: %s\n", expression);
+        std::abort();
+    }
+}
+
+#define REQUIRE(expression) Require((expression), #expression)
+
+std::wstring TemporarySettingsPath() {
+    wchar_t directory[MAX_PATH]{};
+    const DWORD length = GetTempPathW(ARRAYSIZE(directory), directory);
+    REQUIRE(length > 0 && length < ARRAYSIZE(directory));
+    return std::wstring(directory) + L"LowLatencyCaptureViewer_SettingsRoundTrip.ini";
+}
+
+void AssertEqual(const AppSettings& actual, const AppSettings& expected) {
+    REQUIRE(actual.uiLanguage == expected.uiLanguage); REQUIRE(actual.audioMode == expected.audioMode);
+    REQUIRE(actual.wasapiBufferMs == expected.wasapiBufferMs); REQUIRE(actual.wasapiSharedPeriodFrames == expected.wasapiSharedPeriodFrames);
+    REQUIRE(actual.driftCorrection == expected.driftCorrection); REQUIRE(actual.pcmQueueTargetMs == expected.pcmQueueTargetMs);
+    REQUIRE(actual.volumePercent == expected.volumePercent); REQUIRE(actual.allowVolumeBoost == expected.allowVolumeBoost);
+    REQUIRE(actual.volumeHudPosition == expected.volumeHudPosition); REQUIRE(actual.muteWhenBackground == expected.muteWhenBackground);
+    REQUIRE(actual.presentationMode == expected.presentationMode); REQUIRE(actual.scalingMode == expected.scalingMode);
+    REQUIRE(actual.videoPreset == expected.videoPreset); REQUIRE(actual.pixelFormat == expected.pixelFormat);
+    REQUIRE(actual.videoFrameRate == expected.videoFrameRate); REQUIRE(actual.captureDeviceId == expected.captureDeviceId);
+    REQUIRE(actual.captureAudioDeviceId == expected.captureAudioDeviceId); REQUIRE(actual.audioOutputDeviceId == expected.audioOutputDeviceId);
+    REQUIRE(actual.saveLog == expected.saveLog); REQUIRE(actual.showDiagnosticConsole == expected.showDiagnosticConsole);
+    REQUIRE(actual.skipStartupSettings == expected.skipStartupSettings); REQUIRE(actual.pixelPerfect == expected.pixelPerfect);
+    REQUIRE(actual.relativeWindowSize == expected.relativeWindowSize); REQUIRE(actual.relativeWindowScalePpm == expected.relativeWindowScalePpm);
+    REQUIRE(actual.borderlessWindow == expected.borderlessWindow); REQUIRE(actual.windowSnap == expected.windowSnap);
+    REQUIRE(actual.hasWindowPosition == expected.hasWindowPosition); REQUIRE(actual.windowX == expected.windowX);
+    REQUIRE(actual.windowY == expected.windowY); REQUIRE(actual.monitorDevice == expected.monitorDevice);
+}
+
+}  // namespace
+
+int wmain() {
+    AppSettings expected{};
+    expected.uiLanguage = UiLanguage::English;
+    expected.audioMode = AudioMode::WasapiExclusive;
+    expected.wasapiBufferMs = 40;
+    expected.wasapiSharedPeriodFrames = 480;
+    expected.driftCorrection = DriftCorrectionMode::Resample;
+    expected.pcmQueueTargetMs = 30;
+    expected.volumePercent = 175;
+    expected.allowVolumeBoost = true;
+    expected.volumeHudPosition = VolumeHudPosition::BottomRight;
+    expected.muteWhenBackground = true;
+    expected.presentationMode = PresentationMode::VSync;
+    expected.scalingMode = ScalingMode::Sharp;
+    expected.videoPreset = VideoPreset::R3840x2160;
+    expected.pixelFormat = VideoPixelFormat::Mpeg4;
+    expected.videoFrameRate = 60;
+    expected.captureDeviceId = L"video-device-id";
+    expected.captureAudioDeviceId = L"capture-audio-device-id";
+    expected.audioOutputDeviceId = L"output-device-id";
+    expected.saveLog = true;
+    expected.showDiagnosticConsole = true;
+    expected.skipStartupSettings = true;
+    expected.pixelPerfect = false;
+    expected.relativeWindowSize = true;
+    expected.relativeWindowScalePpm = 777777;
+    expected.borderlessWindow = true;
+    expected.windowSnap = false;
+    // Window position is written independently by PersistWindowPosition.
+    expected.hasWindowPosition = false;
+
+    const std::wstring path = TemporarySettingsPath();
+    DeleteFileW(path.c_str());
+
+    REQUIRE(SaveSettingsTo(expected, path));
+    const AppSettings actual = LoadSettingsFrom(path);
+    AssertEqual(actual, expected);
+
+    REQUIRE(WritePrivateProfileStringW(L"Window", L"X", L"-140", path.c_str()) != 0);
+    REQUIRE(WritePrivateProfileStringW(L"Window", L"Y", L"280", path.c_str()) != 0);
+    REQUIRE(WritePrivateProfileStringW(L"Window", L"Monitor", L"\\\\.\\DISPLAY9", path.c_str()) != 0);
+    const AppSettings positioned = LoadSettingsFrom(path);
+    REQUIRE(positioned.hasWindowPosition);
+    REQUIRE(positioned.windowX == -140);
+    REQUIRE(positioned.windowY == 280);
+    REQUIRE(positioned.monitorDevice == L"\\\\.\\DISPLAY9");
+
+    DeleteFileW(path.c_str());
+    return 0;
+}
