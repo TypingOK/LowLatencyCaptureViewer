@@ -16,6 +16,35 @@ void Require(bool condition, const char* expression) {
 
 #define REQUIRE(expression) Require((expression), #expression)
 
+bool Inside(const RECT& rect, SIZE client) {
+    return rect.left >= 0 && rect.top >= 0 && rect.right <= client.cx &&
+           rect.bottom <= client.cy && rect.left <= rect.right &&
+           rect.top <= rect.bottom;
+}
+
+bool Separate(const RECT& first, const RECT& second) {
+    RECT intersection{};
+    return !IntersectRect(&intersection, &first, &second);
+}
+
+void RequirePeakLayout(bool diagnostics, UINT dpi, SIZE client) {
+    const auto layout = CalculateAudioMixerLayout(diagnostics, dpi, client);
+    REQUIRE(Inside(layout.clipRect, client));
+    REQUIRE(Inside(layout.leftPeakRect, client));
+    REQUIRE(Inside(layout.rightPeakRect, client));
+    REQUIRE(Separate(layout.clipRect, layout.leftPeakRect));
+    REQUIRE(Separate(layout.clipRect, layout.rightPeakRect));
+    REQUIRE(Separate(layout.leftPeakRect, layout.rightPeakRect));
+    if (diagnostics) {
+        REQUIRE(Inside(layout.diagnosticsRect, client));
+        REQUIRE(Separate(layout.leftPeakRect, layout.diagnosticsRect));
+        REQUIRE(Separate(layout.rightPeakRect, layout.diagnosticsRect));
+        REQUIRE(Separate(layout.clipRect, layout.diagnosticsRect));
+    } else {
+        REQUIRE(IsRectEmpty(&layout.diagnosticsRect));
+    }
+}
+
 }  // namespace
 
 int wmain() {
@@ -40,6 +69,16 @@ int wmain() {
     REQUIRE(expanded.diagnosticsRect.bottom <= expandedSize.minimumClient.cy);
     REQUIRE(expanded.leftPeakRect.bottom <= expanded.diagnosticsRect.top);
     const auto large = CalculateAudioMixerLayout(false, 96, {1000, 700});
+    (void)large;
+    for (UINT dpi : {96u, 144u}) {
+        for (bool diagnostics : {false, true}) {
+            const auto policy = CalculateAudioMixerSizePolicy(diagnostics, dpi);
+            RequirePeakLayout(diagnostics, dpi, policy.minimumClient);
+            RequirePeakLayout(diagnostics, dpi, policy.defaultClient);
+            RequirePeakLayout(diagnostics, dpi,
+                              {MulDiv(1200, dpi, 96), MulDiv(800, dpi, 96)});
+        }
+    }
     REQUIRE(IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_TAB));
     REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYUP, VK_TAB));
     REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_RETURN));
@@ -62,8 +101,13 @@ int wmain() {
     REQUIRE(std::abs(AudioPeakDbfs(32768)) < 0.0001);
     REQUIRE(std::abs(AudioPeakDbfs(16384) + 6.0206) < 0.001);
     REQUIRE(ClassifyAudioPeak(0) == AudioPeakSeverity::Normal);
-    REQUIRE(ClassifyAudioPeak(22000) == AudioPeakSeverity::Normal);
-    REQUIRE(ClassifyAudioPeak(24000) == AudioPeakSeverity::Warning);
+    const auto warningThreshold = static_cast<uint16_t>(
+        std::ceil(32768.0 * std::pow(10.0, -3.0 / 20.0)));
+    REQUIRE(AudioPeakDbfs(static_cast<uint16_t>(warningThreshold - 1)) < -3.0);
+    REQUIRE(AudioPeakDbfs(warningThreshold) >= -3.0);
+    REQUIRE(ClassifyAudioPeak(static_cast<uint16_t>(warningThreshold - 1)) ==
+            AudioPeakSeverity::Normal);
+    REQUIRE(ClassifyAudioPeak(warningThreshold) == AudioPeakSeverity::Warning);
     REQUIRE(ClassifyAudioPeak(32768) == AudioPeakSeverity::Clipping);
 
     REQUIRE(PeakMagnitude(0) == 0);
