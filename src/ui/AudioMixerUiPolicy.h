@@ -26,4 +26,5 @@ std::optional<int> ParseAudioGainPercent(std::wstring_view text) noexcept;
 int AdjustAudioGainPercent(int current, UINT virtualKey) noexcept;
 std::wstring_view AudioMixerThemeActionLabel(AudioMixerTheme theme) noexcept;
 int AudioMixerGainTrackbarPosition(int percent) noexcept;
+bool ShouldRefreshEndpointName(uint64_t observed, uint64_t published) noexcept;
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept;

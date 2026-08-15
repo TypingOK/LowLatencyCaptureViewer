@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <windows.h>
+class WasapiRenderer;
 
 struct AudioMixerRuntime {
     AppSettings& settings;
@@ -30,6 +31,7 @@ struct AudioMixerRuntime {
     std::atomic<uint64_t>& clippedFrames;
     std::wstring captureAudioName;
     std::wstring outputName;
+    WasapiRenderer* renderer = nullptr;
 };
 
 HWND CreateAudioMixerWindow(HINSTANCE instance, AudioMixerRuntime& runtime);

@@ -60,6 +60,8 @@ int wmain() {
     REQUIRE(AudioMixerThemeActionLabel(AudioMixerTheme::Light) == L"어둡게");
     REQUIRE(AudioMixerThemeActionLabel(AudioMixerTheme::Dark) == L"밝게");
     REQUIRE(AudioMixerGainTrackbarPosition(137) == 137);
+    REQUIRE(!ShouldRefreshEndpointName(7,7));
+    REQUIRE(ShouldRefreshEndpointName(7,8));
 
     REQUIRE(PeakMagnitude(0) == 0);
     REQUIRE(PeakMagnitude(-1234) == 1234);

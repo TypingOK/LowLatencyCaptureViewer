@@ -23,6 +23,7 @@ public:
     void SetBackgroundMuted(bool muted);
     void SetInitialEndpointName(std::wstring name);
     std::wstring ActiveEndpointName() const;
+    uint64_t ActiveEndpointGeneration() const noexcept;
 
 private:
     void ThreadMain();
@@ -39,4 +40,5 @@ private:
     std::thread thread_;
     mutable std::mutex endpointNameMutex_;
     std::wstring activeEndpointName_ = L"Windows 기본 장치";
+    std::atomic<uint64_t> endpointNameGeneration_{0};
 };

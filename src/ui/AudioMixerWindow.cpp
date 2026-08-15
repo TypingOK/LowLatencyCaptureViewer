@@ -1,6 +1,7 @@
 #include "ui/AudioMixerWindow.h"
 #include "ui/AudioMixerUiPolicy.h"
 #include "ui/AudioOnlyHelp.h"
+#include "audio/WasapiRenderer.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,6 +49,7 @@ struct State {
   HBRUSH background = nullptr, field = nullptr;
   std::array<float, SpectrumSampleTap::kCapacity> samples{};
   std::array<float, kSpectrumBarCount> bars{};
+  uint64_t endpointGeneration=0;
 };
 bool Dark(const State& s){return s.runtime->settings.audioMixerTheme==AudioMixerTheme::Dark;}
 void Brushes(State& s){
@@ -145,6 +147,7 @@ void EnsureMinimum(State &s, HWND h) {
 void Refresh(State &s, HWND h) {
   if (s.minimized)
     return;
+  if(s.runtime->renderer){const auto generation=s.runtime->renderer->ActiveEndpointGeneration();if(ShouldRefreshEndpointName(s.endpointGeneration,generation)){s.runtime->outputName=s.runtime->renderer->ActiveEndpointName();s.endpointGeneration=generation;}}
   size_t n = s.runtime->spectrumTap.TakeLatest(s.samples);
   if (n) {
     auto next = CalculateSpectrumBars(
@@ -263,6 +266,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (!s)
       return FALSE;
     s->runtime = static_cast<AudioMixerRuntime *>(c->lpCreateParams);
+    if(s->runtime&&s->runtime->renderer)s->endpointGeneration=s->runtime->renderer->ActiveEndpointGeneration();
     SetLastError(0);
     if (!SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s)) &&
         GetLastError()) {

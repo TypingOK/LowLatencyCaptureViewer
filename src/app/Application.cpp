@@ -74,7 +74,7 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
         runtime.audioActualBufferFrames, runtime.audioResamplePpm,
         runtime.underruns, runtime.audioOverrunFrames,
         runtime.audioLatePacketUnderruns, runtime.audioClippedFrames,
-        L"Synthetic 48 kHz / 16-bit / stereo PCM", L"Synthetic WASAPI output"};
+        L"Synthetic 48 kHz / 16-bit / stereo PCM", L"Synthetic WASAPI output",nullptr};
     HWND window = CreateAudioMixerWindow(instance, mixer);
     if (!window) {
         fwprintf(smokeLog, L"result=create-window-failed\n");
@@ -160,7 +160,7 @@ int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
         r.capture.activeCaptureAudioDeviceName);
     AudioMixerRuntime mixer{r.capture.settings,r.audioMixControls,r.spectrumTap,r.audioMeters,r.audioLatencyStats,r.capture.running,r.restartToSettings,
         r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.audioRingFrames,r.audioResamplerFrames,r.audioWasapiPaddingFrames,r.audioActualBufferFrames,
-        r.audioResamplePpm,r.underruns,r.audioOverrunFrames,r.audioLatePacketUnderruns,r.audioClippedFrames,r.capture.activeCaptureAudioDeviceName,renderer.ActiveEndpointName()};
+        r.audioResamplePpm,r.underruns,r.audioOverrunFrames,r.audioLatePacketUnderruns,r.audioClippedFrames,r.capture.activeCaptureAudioDeviceName,renderer.ActiveEndpointName(),&renderer};
     HWND window=CreateAudioMixerWindow(instance,mixer);if(!window){CloseSavedLog();return 1;}
     if(!renderer.Start(r.capture.settings)){MessageBoxW(window,L"WASAPI 오디오 출력을 시작하지 못했습니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);DestroyAudioMixerWindow(window);CloseSavedLog();return 1;}
     const uint64_t now=GetTickCount64();r.capture.audioTrackingStartMs.store(now+kAudioTrackingWarmupMs,std::memory_order_release);

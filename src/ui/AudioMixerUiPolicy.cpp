@@ -60,6 +60,7 @@ std::wstring_view AudioMixerThemeActionLabel(AudioMixerTheme theme) noexcept {
 int AudioMixerGainTrackbarPosition(int percent) noexcept {
     return std::clamp(percent,0,200);
 }
+bool ShouldRefreshEndpointName(uint64_t observed,uint64_t published) noexcept{return observed!=published;}
 
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept {
     return message == WM_KEYDOWN && key == VK_TAB;

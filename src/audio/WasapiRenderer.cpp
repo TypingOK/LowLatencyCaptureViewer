@@ -497,10 +497,14 @@ void WasapiRenderer::SetVolume(int percent) {
 void WasapiRenderer::SetBackgroundMuted(bool muted) { backgroundMuted_.store(muted, std::memory_order_release); }
 void WasapiRenderer::SetInitialEndpointName(std::wstring name) { SetActiveEndpointName(std::move(name)); }
 std::wstring WasapiRenderer::ActiveEndpointName() const { std::lock_guard<std::mutex> lock(endpointNameMutex_); return activeEndpointName_; }
+uint64_t WasapiRenderer::ActiveEndpointGeneration() const noexcept{return endpointNameGeneration_.load(std::memory_order_acquire);}
 void WasapiRenderer::SetActiveEndpointName(std::wstring name) {
+    bool changed=false;
     {
         std::lock_guard<std::mutex> lock(endpointNameMutex_);
-        activeEndpointName_ = std::move(name);
+        if(activeEndpointName_!=name){activeEndpointName_=std::move(name);changed=true;}
     }
+    if(!changed)return;
+    endpointNameGeneration_.fetch_add(1,std::memory_order_release);
     context_.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
 }
