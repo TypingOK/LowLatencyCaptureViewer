@@ -3,26 +3,38 @@
 #include "config/AppPaths.h"
 
 #include <cstdarg>
-#include <mutex>
 
 namespace {
-FILE* g_savedLogFile = nullptr;
-std::mutex g_logMutex;
+
+Logger& DefaultLogger() {
+    static Logger logger;
+    return logger;
 }
 
-int TeeFwprintf(FILE* stream, const wchar_t* format, ...) {
-    std::lock_guard<std::mutex> lock(g_logMutex);
-    va_list args;
-    va_start(args, format);
+}
+
+Logger::~Logger() {
+    Close();
+}
+
+int Logger::PrintV(FILE* stream, const wchar_t* format, va_list args) {
+    std::lock_guard<std::mutex> lock(mutex_);
     va_list fileArgs;
     va_copy(fileArgs, args);
     const int result = vfwprintf(stream, format, args);
     fflush(stream);
-    if (g_savedLogFile && g_savedLogFile != stream) {
-        vfwprintf(g_savedLogFile, format, fileArgs);
-        fflush(g_savedLogFile);
+    if (savedLogFile_ && savedLogFile_ != stream) {
+        vfwprintf(savedLogFile_, format, fileArgs);
+        fflush(savedLogFile_);
     }
     va_end(fileArgs);
+    return result;
+}
+
+int Logger::Print(FILE* stream, const wchar_t* format, ...) {
+    va_list args;
+    va_start(args, format);
+    const int result = PrintV(stream, format, args);
     va_end(args);
     return result;
 }
@@ -37,13 +49,18 @@ std::wstring HrText(HRESULT hr) {
     return text;
 }
 
-void LogHr(const wchar_t* where, HRESULT hr) {
-    TeeFwprintf(stderr, L"%s failed: 0x%08X %s\n", where,
-                static_cast<unsigned>(hr), HrText(hr).c_str());
+void Logger::LogHr(const wchar_t* where, HRESULT hr) {
+    Print(stderr, L"%s failed: 0x%08X %s\n", where,
+          static_cast<unsigned>(hr), HrText(hr).c_str());
 }
 
-void OpenSavedLog(bool enabled) {
-    if (!enabled || g_savedLogFile) return;
+bool Logger::Open(bool enabled) {
+    if (!enabled) return true;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (savedLogFile_) return true;
+    }
+
     EnsureUserDataDirectory();
     const std::wstring directory = LogDirectory();
     CreateDirectoryW(directory.c_str(), nullptr);
@@ -55,16 +72,46 @@ void OpenSavedLog(bool enabled) {
                time.wSecond);
     const std::wstring path = directory + L"\\" + name;
     FILE* file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"wt, ccs=UTF-8") == 0 && file) {
-        g_savedLogFile = file;
-        TeeFwprintf(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
+    if (_wfopen_s(&file, path.c_str(), L"wt, ccs=UTF-8") != 0 || !file) {
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (savedLogFile_) {
+            fclose(file);
+            return true;
+        }
+        savedLogFile_ = file;
+    }
+    Print(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
+    return true;
+}
+
+void Logger::Close() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (savedLogFile_) {
+        fclose(savedLogFile_);
+        savedLogFile_ = nullptr;
     }
 }
 
+int TeeFwprintf(FILE* stream, const wchar_t* format, ...) {
+    va_list args;
+    va_start(args, format);
+    const int result = DefaultLogger().PrintV(stream, format, args);
+    va_end(args);
+    return result;
+}
+
+void LogHr(const wchar_t* where, HRESULT hr) {
+    DefaultLogger().LogHr(where, hr);
+}
+
+void OpenSavedLog(bool enabled) {
+    static_cast<void>(DefaultLogger().Open(enabled));
+}
+
 void CloseSavedLog() {
-    std::lock_guard<std::mutex> lock(g_logMutex);
-    if (g_savedLogFile) {
-        fclose(g_savedLogFile);
-        g_savedLogFile = nullptr;
-    }
+    DefaultLogger().Close();
 }
