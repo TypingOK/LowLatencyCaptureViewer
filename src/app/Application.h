@@ -8,7 +8,6 @@
 #include "audio/AudioMixer.h"
 #include "audio/AudioLatencyStats.h"
 #include "audio/AudioMeterState.h"
-#include "audio/SpectrumAnalyzer.h"
 #include "app/ApplicationState.h"
 
 class WasapiRenderer;
@@ -49,7 +48,6 @@ struct ApplicationRuntime {
     std::atomic<uint64_t>& audioClippedFrames;
     AudioLatencyStats& audioLatencyStats;
     AudioMeterState& audioMeters;
-    SpectrumSampleTap& spectrumTap;
     WasapiRenderer*& activeWasapiRenderer;
     HWND& videoHost;
     ViewerWindowState& viewerWindow;

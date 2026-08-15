@@ -28,7 +28,7 @@ int wmain() {
     if(!input){nullRenderer->Release();graph.Reset();CoUninitialize();return 7;}
     std::atomic<uint64_t> tracking{0};std::atomic<LONG> frames{0},buffers{0};std::atomic<UINT32> packetFrames{0},ringFrames{0};std::atomic<int64_t> interval{0};std::atomic<uint64_t> total{0},callbacks{0},captured{0},monitor{0},last{0},overruns{0},lastOverrun{0};
     PcmRingBuffer ring(64,ringFrames,overruns,lastOverrun);
-    const HRESULT partial=branch.Connect(*graph.graph(),*input,{ring,{packetFrames,interval,total,callbacks,captured,monitor,last},tracking,nullptr,frames,buffers});
+    const HRESULT partial=branch.Connect(*graph.graph(),*input,{ring,{packetFrames,interval,total,callbacks,captured,monitor,last},tracking,frames,buffers});
     if(SUCCEEDED(partial)){branch.Reset();input->Release();nullRenderer->Release();graph.Reset();CoUninitialize();return 8;}
     branch.Reset();branch.Reset();input->Release();nullRenderer->Release();graph.Reset();CoUninitialize();
     branch.DetachCallback();

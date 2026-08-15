@@ -6,7 +6,6 @@
 #include <cstdint>
 
 class PcmRingBuffer;
-class SpectrumSampleTap;
 
 struct AudioCaptureStats {
     std::atomic<UINT32>& packetFrames;
@@ -20,5 +19,4 @@ struct AudioCaptureStats {
 
 ISampleGrabberCB* CreateAudioCaptureCallback(PcmRingBuffer& ring,
                                              AudioCaptureStats stats,
-                                             std::atomic<uint64_t>& trackingStartMs,
-                                             SpectrumSampleTap* spectrumTap = nullptr);
+                                             std::atomic<uint64_t>& trackingStartMs);

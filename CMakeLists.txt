@@ -17,7 +17,6 @@ add_executable(LowLatencyCaptureViewer
     src/audio/PcmRingBuffer.cpp
     src/audio/DriftResampler.cpp
     src/audio/AudioMixer.cpp
-    src/audio/SpectrumAnalyzer.cpp
     src/audio/AudioLatencyStats.cpp
     src/audio/AudioEndpointEnumerator.cpp
     src/audio/DefaultEndpointWatcher.cpp
@@ -158,15 +157,6 @@ if (BUILD_TESTING)
     endif()
     add_test(NAME AudioMixerUiPolicyTests COMMAND AudioMixerUiPolicyTests)
 
-    add_executable(SpectrumAnalyzerTests tests/SpectrumAnalyzerTests.cpp src/audio/SpectrumAnalyzer.cpp)
-    target_include_directories(SpectrumAnalyzerTests PRIVATE src)
-    set_target_properties(SpectrumAnalyzerTests PROPERTIES WIN32_EXECUTABLE FALSE)
-    target_compile_definitions(SpectrumAnalyzerTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-    if (MSVC)
-        target_compile_options(SpectrumAnalyzerTests PRIVATE /W4 /EHsc /permissive- /utf-8)
-    endif()
-    add_test(NAME SpectrumAnalyzerTests COMMAND SpectrumAnalyzerTests)
-
     add_executable(AudioLatencyStatsTests tests/AudioLatencyStatsTests.cpp src/audio/AudioLatencyStats.cpp)
     target_include_directories(AudioLatencyStatsTests PRIVATE src)
     set_target_properties(AudioLatencyStatsTests PROPERTIES WIN32_EXECUTABLE FALSE)
@@ -194,7 +184,6 @@ if (BUILD_TESTING)
         src/capture/DirectShowHelpers.cpp
         src/capture/DeviceEnumerator.cpp
         src/audio/PcmRingBuffer.cpp
-        src/audio/SpectrumAnalyzer.cpp
         src/diagnostics/Logger.cpp
         src/config/AppPaths.cpp)
     foreach(forbidden_source IN ITEMS
@@ -224,7 +213,6 @@ if (BUILD_TESTING)
         src/capture/AudioCaptureCallback.cpp
         src/capture/DirectShowHelpers.cpp
         src/audio/PcmRingBuffer.cpp
-        src/audio/SpectrumAnalyzer.cpp
         src/diagnostics/Logger.cpp
         src/config/AppPaths.cpp)
     target_include_directories(PcmAudioBranchTests PRIVATE src)

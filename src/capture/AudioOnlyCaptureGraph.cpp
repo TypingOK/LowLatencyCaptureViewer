@@ -101,8 +101,7 @@ bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime &runtime) {
     if (FAILED(hr = audioBranch.Connect(
                    *graph.graph(), *audioPin,
                    {runtime.ring, runtime.stats, runtime.trackingStartMs,
-                    &runtime.spectrumTap, runtime.allocatorFrames,
-                    runtime.allocatorBuffers})))
+                    runtime.allocatorFrames, runtime.allocatorBuffers})))
       break;
     runAttempted = true;
     if (FAILED(hr = graph.control()->Run()))

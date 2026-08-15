@@ -5,7 +5,6 @@
 #include "audio/AudioMeterState.h"
 #include "audio/AudioMixer.h"
 #include "audio/PcmRingBuffer.h"
-#include "audio/SpectrumAnalyzer.h"
 #include "config/AppSettings.h"
 #include "ui/ViewerWindowState.h"
 
@@ -110,6 +109,5 @@ struct ApplicationState {
   std::atomic<uint64_t> audioClippedFrames{0};
   AudioLatencyStats audioLatencyStats{};
   AudioMeterState audioMeters{};
-  SpectrumSampleTap spectrumTap{};
   OwnedManualResetEvent audioOnlyStopEvent{};
 };

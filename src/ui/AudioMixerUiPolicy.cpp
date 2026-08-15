@@ -8,10 +8,6 @@ bool ShouldShowAudioOnlyHelp(RunMode mode, int versionSeen,
     return mode == RunMode::AudioOnly && versionSeen < currentVersion;
 }
 
-bool SpectrumEnabledForWindowState(bool minimized) noexcept {
-    return !minimized;
-}
-
 AudioMixerSizePolicy CalculateAudioMixerSizePolicy(bool diagnosticsVisible, UINT dpi) noexcept {
     const auto s = [dpi](int value) {
         return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
@@ -38,8 +34,6 @@ AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi,
     const int diagnosticHeight=diagnosticsVisible?s(166):0;
     const int bottom=clientSize.cy-s(12);
     if(diagnosticsVisible) layout.diagnosticsRect={left,bottom-diagnosticHeight,right,bottom};
-    const int spectrumBottom=diagnosticsVisible?layout.diagnosticsRect.top-s(14):bottom;
-    layout.spectrumRect={left,s(342),right,spectrumBottom};
     return layout;
 }
 

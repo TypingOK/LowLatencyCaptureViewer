@@ -3,12 +3,10 @@
 #include "ui/AudioOnlyHelp.h"
 #include "audio/WasapiRenderer.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <commctrl.h>
 #include <cstdio>
 #include <new>
-#include <span>
 #include <string>
 #include <uxtheme.h>
 #include <dwmapi.h>
@@ -49,8 +47,6 @@ struct State {
   UINT dpi = 96;
   HFONT font = nullptr;
   HBRUSH background = nullptr, field = nullptr;
-  std::array<float, SpectrumSampleTap::kCapacity> samples{};
-  std::array<float, kSpectrumBarCount> bars{};
   uint64_t endpointGeneration=0;
 };
 bool Dark(const State& s){return s.runtime->settings.audioMixerTheme==AudioMixerTheme::Dark;}
@@ -69,7 +65,6 @@ State *St(HWND h) {
   return reinterpret_cast<State *>(GetWindowLongPtrW(h, GWLP_USERDATA));
 }
 void Enable(State &s, bool on) {
-  s.runtime->spectrumTap.SetEnabled(on);
   s.runtime->meters.enabled.store(on, std::memory_order_release);
   if (!on) {
     s.runtime->meters.leftPeak.store(0);
@@ -144,12 +139,6 @@ void Refresh(State &s, HWND h) {
   if (s.minimized)
     return;
   if(s.runtime->renderer){const auto generation=s.runtime->renderer->ActiveEndpointGeneration();if(ShouldRefreshEndpointName(s.endpointGeneration,generation)){s.runtime->outputName=s.runtime->renderer->ActiveEndpointName();s.endpointGeneration=generation;}}
-  size_t n = s.runtime->spectrumTap.TakeLatest(s.samples);
-  if (n) {
-    auto next = CalculateSpectrumBars(
-        std::span<const float>(s.samples.data(), n), kSampleRate);
-    for(size_t i=0;i<s.bars.size();++i){const float rate=next[i]>s.bars[i]?.55f:.16f;s.bars[i]+=(next[i]-s.bars[i])*rate;}
-  }
   wchar_t line[1024]{};
   swprintf_s(line, L"연결 상태: %s",
              s.runtime->running.load(std::memory_order_relaxed)
@@ -196,7 +185,6 @@ void Refresh(State &s, HWND h) {
   }
   RECT client{};GetClientRect(h,&client);auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,{client.right,client.bottom});
   InvalidateRect(h, &l.meterRect, FALSE);
-  InvalidateRect(h, &l.spectrumRect, FALSE);
 }
 void Paint(State &s, HWND h, HDC dc) {
   RECT client{};GetClientRect(h,&client);auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,{client.right,client.bottom});
@@ -220,22 +208,6 @@ void Paint(State &s, HWND h, HDC dc) {
     FillRect(dc, &fill, b);
     DeleteObject(b);
   }
-  int w = (l.spectrumRect.right - l.spectrumRect.left) /
-          static_cast<int>(kSpectrumBarCount);
-  HBRUSH b = CreateSolidBrush(RGB(45, 185, 110));
-  for (size_t i = 0; i < s.bars.size(); ++i) {
-    int z = static_cast<int>(
-        std::lround(s.bars[i] * (l.spectrumRect.bottom - l.spectrumRect.top)));
-    if(s.bars[i]>0.0f)z=(std::max)(1,z);
-    RECT bar{l.spectrumRect.left + static_cast<int>(i) * w + 1,
-             l.spectrumRect.bottom - z,
-             l.spectrumRect.left + static_cast<int>(i + 1) * w - 1,
-             l.spectrumRect.bottom};
-    FillRect(dc, &bar, b);
-  }
-  DeleteObject(b);
-  FrameRect(dc, &l.spectrumRect,
-            reinterpret_cast<HBRUSH>(GetStockObject(Dark(s)?WHITE_BRUSH:BLACK_BRUSH)));
 }
 LRESULT CALLBACK Child(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
                        DWORD_PTR) {
@@ -377,7 +349,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       bool min = w == SIZE_MINIMIZED;
       if (s->minimized != min) {
         s->minimized = min;
-        Enable(*s, SpectrumEnabledForWindowState(min));
+        Enable(*s, !min);
       }
       if(!min)Layout(*s,h);
     }

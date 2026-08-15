@@ -3,7 +3,6 @@
 #include "audio/AudioLatencyStats.h"
 #include "audio/AudioMeterState.h"
 #include "audio/AudioMixer.h"
-#include "audio/SpectrumAnalyzer.h"
 #include "config/AppSettings.h"
 
 #include <atomic>
@@ -13,7 +12,6 @@ class WasapiRenderer;
 struct AudioMixerRuntime {
     AppSettings& settings;
     AudioMixControls& controls;
-    SpectrumSampleTap& spectrumTap;
     AudioMeterState& meters;
     AudioLatencyStats& latencyStats;
     std::atomic<bool>& running;

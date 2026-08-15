@@ -65,8 +65,8 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
     runtime.capture.settings.audioOnlyHelpVersionSeen = 1;
     runtime.audioMixControls.Set({100, 100, 100, AudioChannelMode::Stereo, false});
     AudioMixerRuntime mixer{
-        runtime.capture.settings, runtime.audioMixControls, runtime.spectrumTap,
-        runtime.audioMeters, runtime.audioLatencyStats, runtime.capture.running,
+        runtime.capture.settings, runtime.audioMixControls, runtime.audioMeters,
+        runtime.audioLatencyStats, runtime.capture.running,
         runtime.restartToSettings, runtime.capture.audioCapturePacketFrames,
         runtime.capture.audioCaptureIntervalUs, runtime.audioRingFrames,
         runtime.audioResamplerFrames, runtime.audioWasapiPaddingFrames,
@@ -104,11 +104,6 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
         runtime.audioMeters.rightPeak.store(static_cast<uint16_t>(4000 + elapsed % 12000), std::memory_order_relaxed);
         runtime.audioClippedFrames.store(elapsed / 1000, std::memory_order_relaxed);
         runtime.audioLatencyStats.Observe(runtime.audioRingFrames.load(), 0, 240, GetTickCount64());
-        const int16_t phase = static_cast<int16_t>(elapsed % 16000);
-        const int16_t stereo[] = {phase, static_cast<int16_t>(-phase),
-                                  static_cast<int16_t>(phase / 2),
-                                  static_cast<int16_t>(-phase / 2)};
-        runtime.spectrumTap.ObserveStereo(stereo, 2);
         if (runtime.restartToSettings.exchange(false, std::memory_order_acq_rel)) {
             fwprintf(smokeLog, L"settings-request=observed\n");
             break;
@@ -117,7 +112,7 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
     }
     DestroyAudioMixerWindow(window);
     {
-        fwprintf(smokeLog, L"synthetic-spectrum=generated\nsynthetic-meters=generated\n");
+        fwprintf(smokeLog, L"synthetic-meters=generated\n");
         fwprintf(smokeLog, L"ui-refresh-loop=completed\n");
         fwprintf(smokeLog, L"synthetic-latency-samples=%llu\nresult=success\n",
                  static_cast<unsigned long long>(runtime.audioLatencyStats.Snapshot().samples));
@@ -157,13 +152,13 @@ int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
     AssignAudioOnlyCaptureNames(!r.capture.settings.captureAudioDeviceId.empty(),
         pcmProbe.deviceName,r.capture.activeCaptureDeviceName,
         r.capture.activeCaptureAudioDeviceName);
-    AudioMixerRuntime mixer{r.capture.settings,r.audioMixControls,r.spectrumTap,r.audioMeters,r.audioLatencyStats,r.capture.running,r.restartToSettings,
+    AudioMixerRuntime mixer{r.capture.settings,r.audioMixControls,r.audioMeters,r.audioLatencyStats,r.capture.running,r.restartToSettings,
         r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.audioRingFrames,r.audioResamplerFrames,r.audioWasapiPaddingFrames,r.audioActualBufferFrames,
         r.audioResamplePpm,r.underruns,r.audioOverrunFrames,r.audioLatePacketUnderruns,r.audioClippedFrames,r.capture.activeCaptureAudioDeviceName,renderer.ActiveEndpointName(),&renderer};
     HWND window=CreateAudioMixerWindow(instance,mixer);if(!window){CloseSavedLog();return 1;}
     if(!renderer.Start(r.capture.settings)){MessageBoxW(window,L"WASAPI 오디오 출력을 시작하지 못했습니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);DestroyAudioMixerWindow(window);CloseSavedLog();return 1;}
     const uint64_t now=GetTickCount64();r.capture.audioTrackingStartMs.store(now+kAudioTrackingWarmupMs,std::memory_order_release);
-    AudioOnlyCaptureRuntime capture{r.capture.settings,r.capture.ring,{r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.capture.audioCaptureIntervalTotalUs,r.capture.audioCaptureCallbacks,r.capture.audioCaptureFrames,r.capture.audioMonitorStartMs,r.capture.audioLastCaptureCallbackMs},r.capture.audioTrackingStartMs,r.spectrumTap,r.audioOnlyStopEvent.get(),r.capture.activeCaptureDeviceName,r.capture.activeCaptureAudioDeviceName,r.capture.audioCaptureAllocatorFrames,r.capture.audioCaptureAllocatorBuffers};
+    AudioOnlyCaptureRuntime capture{r.capture.settings,r.capture.ring,{r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.capture.audioCaptureIntervalTotalUs,r.capture.audioCaptureCallbacks,r.capture.audioCaptureFrames,r.capture.audioMonitorStartMs,r.capture.audioLastCaptureCallbackMs},r.capture.audioTrackingStartMs,r.audioOnlyStopEvent.get(),r.capture.activeCaptureDeviceName,r.capture.activeCaptureAudioDeviceName,r.capture.audioCaptureAllocatorFrames,r.capture.audioCaptureAllocatorBuffers};
     std::thread captureThread([&]{if(!RunAudioOnlyCapture(capture)){fwprintf(stderr,L"[audio-only] capture initialization failed; exact 48 kHz / 16-bit / stereo PCM is required.\n");MessageBoxW(window,L"오디오 캡처를 시작하지 못했습니다.\n\n48 kHz / 16-bit / stereo PCM 입력과 장치 연결 상태를 확인하세요.\n설정으로 돌아갑니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);r.restartToSettings.store(true,std::memory_order_release);PostMessageW(window,WM_CLOSE,0,0);}});
     uint64_t lastSummary=UINT64_MAX;MSG msg{};
     while(r.capture.running.load(std::memory_order_acquire)&&IsWindow(window)){

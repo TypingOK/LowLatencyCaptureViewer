@@ -224,7 +224,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
               runtime.audioCaptureIntervalTotalUs, runtime.audioCaptureCallbacks,
               runtime.audioCaptureFrames, runtime.audioMonitorStartMs,
               runtime.audioLastCaptureCallbackMs},
-             runtime.audioTrackingStartMs, nullptr,
+             runtime.audioTrackingStartMs,
              runtime.audioCaptureAllocatorFrames, runtime.audioCaptureAllocatorBuffers});
         if (FAILED(hr)) break;
 

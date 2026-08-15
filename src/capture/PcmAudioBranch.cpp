@@ -39,7 +39,7 @@ HRESULT PcmAudioBranch::Connect(IGraphBuilder& graph, IPin& sourcePin, const Pcm
     std::unique_ptr<AM_MEDIA_TYPE,decltype(&DeleteMediaType)> type(SelectExactPcm(sourcePin),DeleteMediaType);
     if(!type)return VFW_E_TYPE_NOT_ACCEPTED;
     if (FAILED(hr=grabber_->SetMediaType(type.get()))) return hr; if (FAILED(hr=grabber_->SetOneShot(FALSE))) return hr; if (FAILED(hr=grabber_->SetBufferSamples(FALSE))) return hr;
-    callback_=CreateAudioCaptureCallback(config.ring, config.stats, config.trackingStartMs, config.spectrumTap);
+    callback_=CreateAudioCaptureCallback(config.ring, config.stats, config.trackingStartMs);
     if (FAILED(hr=grabber_->SetCallback(callback_,0))) return hr;
     if (FAILED(hr=CoCreateInstance(CLSID_NullRenderer,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&nullRenderer_)))) return hr;
     if (FAILED(hr=graph.AddFilter(nullRenderer_,L"Audio Null Renderer"))) return hr;

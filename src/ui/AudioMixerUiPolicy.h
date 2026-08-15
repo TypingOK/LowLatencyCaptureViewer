@@ -20,13 +20,11 @@ struct AudioMixerLayout {
     RECT outputRect{};
     RECT clipRect{};
     RECT meterRect{};
-    RECT spectrumRect{};
     RECT diagnosticsRect{};
 };
 
 bool ShouldShowAudioOnlyHelp(RunMode mode, int versionSeen,
                              int currentVersion) noexcept;
-bool SpectrumEnabledForWindowState(bool minimized) noexcept;
 AudioMixerSizePolicy CalculateAudioMixerSizePolicy(bool diagnosticsVisible, UINT dpi) noexcept;
 AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi, SIZE clientSize) noexcept;
 std::optional<int> ParseAudioGainPercent(std::wstring_view text) noexcept;

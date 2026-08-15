@@ -12,13 +12,11 @@ ExactPcmProbeResult
 ProbeExactCapturePcm(const std::wstring &captureDeviceId,
                      const std::wstring &captureAudioDeviceId);
 class PcmRingBuffer;
-class SpectrumSampleTap;
 struct AudioOnlyCaptureRuntime {
   const AppSettings &settings;
   PcmRingBuffer &ring;
   AudioCaptureStats stats;
   std::atomic<uint64_t> &trackingStartMs;
-  SpectrumSampleTap &spectrumTap;
   HANDLE stopEvent;
   std::wstring &activeCaptureDeviceName;
   std::wstring &activeCaptureAudioDeviceName;

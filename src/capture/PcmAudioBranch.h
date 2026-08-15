@@ -5,13 +5,11 @@
 #include <atomic>
 
 class PcmRingBuffer;
-class SpectrumSampleTap;
 
 struct PcmAudioBranchConfig {
     PcmRingBuffer& ring;
     AudioCaptureStats stats;
     std::atomic<uint64_t>& trackingStartMs;
-    SpectrumSampleTap* spectrumTap = nullptr;
     std::atomic<LONG>& allocatorFrames;
     std::atomic<LONG>& allocatorBuffers;
 };
