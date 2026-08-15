@@ -505,9 +505,6 @@ static AudioClient3Support ProbeAudioClient3Support(
     return support;
 }
 
-// -----------------------------------------------------------------------------
-// Lock-protected PCM ring buffer.
-// -----------------------------------------------------------------------------
 static std::wstring MonikerDisplayName(IMoniker* moniker) {
     if (!moniker) return {};
     IBindCtx* bindContext = nullptr;
