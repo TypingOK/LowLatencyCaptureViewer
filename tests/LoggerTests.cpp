@@ -204,6 +204,11 @@ int wmain() {
     const auto unrelated = localAppData.LogDirectory() / L"user-notes.log";
     WriteFile(managed,"managed");
     WriteFile(unrelated,"unrelated");
+    // Pruning uses last-write time, not the timestamp embedded in the name.
+    // Pin this file to "now" so only maxFiles=0 can be responsible for removal.
+    std::filesystem::last_write_time(
+        managed, std::filesystem::file_time_type::clock::now(), fsError);
+    REQUIRE(!fsError);
     Logger disabledByLimit(impossible);
     REQUIRE(!disabledByLimit.Open(true));
     REQUIRE(!std::filesystem::exists(managed));

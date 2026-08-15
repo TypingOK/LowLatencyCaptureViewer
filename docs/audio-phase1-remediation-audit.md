@@ -49,7 +49,7 @@ require the user-operated measurement planned for Task 9.
 - Managed-file pruning is restricted to
   `LowLatencyCapture_YYYYMMDD_HHMMSS(_partNN).log`
   (`src/diagnostics/Logger.cpp:34-42,181`). Unrelated files are excluded.
-- `LoggerTests` covers disabled logging, concurrent `Open`, collision creation,
+- `LoggerTests` covers disabled logging, concurrent `Open`, multiple sessions,
   rotation size/count/total limits, oversized records, `maxFiles=0`, age pruning,
   an obstructed log directory, null HRESULT context, and managed-name filtering
   (`tests/LoggerTests.cpp:115-233`). OS-level post-open disk-full/write/flush
