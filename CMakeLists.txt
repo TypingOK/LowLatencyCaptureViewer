@@ -183,6 +183,24 @@ if (BUILD_TESTING)
     endif()
     add_test(NAME AudioOnlyCaptureLinkTests COMMAND AudioOnlyCaptureLinkTests)
 
+    add_executable(PcmAudioBranchTests
+        tests/PcmAudioBranchTests.cpp
+        src/capture/PcmAudioBranch.cpp
+        src/capture/AudioCaptureCallback.cpp
+        src/capture/DirectShowHelpers.cpp
+        src/audio/PcmRingBuffer.cpp
+        src/audio/SpectrumAnalyzer.cpp
+        src/diagnostics/Logger.cpp
+        src/config/AppPaths.cpp)
+    target_include_directories(PcmAudioBranchTests PRIVATE src)
+    set_target_properties(PcmAudioBranchTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(PcmAudioBranchTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_link_libraries(PcmAudioBranchTests PRIVATE ole32 oleaut32 strmiids uuid shell32)
+    if (MSVC)
+        target_compile_options(PcmAudioBranchTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME PcmAudioBranchTests COMMAND PcmAudioBranchTests)
+
     add_executable(LatestVideoFrameTests
         tests/LatestVideoFrameTests.cpp
         src/video/LatestVideoFrame.cpp

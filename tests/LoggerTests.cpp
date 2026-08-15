@@ -103,6 +103,12 @@ uint64_t TotalBytes(const std::vector<std::filesystem::path>& files) {
 int wmain() {
     static_assert(!std::is_copy_constructible_v<Logger>);
     static_assert(!std::is_copy_assignable_v<Logger>);
+    REQUIRE(IsManagedLogFileName(L"LowLatencyCapture_20260815_123456.log"));
+    REQUIRE(IsManagedLogFileName(L"LowLatencyCapture_20260815_123456_part02.log"));
+    REQUIRE(!IsManagedLogFileName(L"LowLatencyCapture_notes.log"));
+    REQUIRE(!IsManagedLogFileName(L"LowLatencyCapture_20260815_123456_part.log"));
+    REQUIRE(!IsManagedLogFileName(L"LowLatencyCapture_20260815_123456_part2.log"));
+    REQUIRE(!IsManagedLogFileName(L"smoke-test.log"));
 
     Logger logger;
     REQUIRE(logger.Open(false));
@@ -163,5 +169,23 @@ int wmain() {
     REQUIRE(rotated.size() <= limits.maxFiles);
     REQUIRE(TotalBytes(rotated) <= limits.maxTotalBytes);
     for (const auto& file : rotated) REQUIRE(std::filesystem::file_size(file) <= limits.maxPartBytes);
+
+    Logger oversized(limits); REQUIRE(oversized.Open(true));
+    const auto beforeOversized = TotalBytes(LogFiles(localAppData.LogDirectory()));
+    FILE* oversizedSink=nullptr; REQUIRE(tmpfile_s(&oversizedSink)==0 && oversizedSink);
+    REQUIRE(oversized.Print(oversizedSink,L"%0200d",1)>=0); oversized.Close(); std::fclose(oversizedSink);
+    REQUIRE(TotalBytes(LogFiles(localAppData.LogDirectory())) == beforeOversized);
+
+    LoggerLimits impossible{}; impossible.maxFiles = 0;
+    Logger disabledByLimit(impossible);
+    REQUIRE(!disabledByLimit.Open(true));
+    REQUIRE(LogFiles(localAppData.LogDirectory()).size() <= limits.maxFiles);
+
+    std::error_code fsError;
+    std::filesystem::remove_all(localAppData.LogDirectory(),fsError); REQUIRE(!fsError);
+    std::filesystem::create_directories(localAppData.LogDirectory().parent_path(),fsError); REQUIRE(!fsError);
+    FILE* obstruction=nullptr; REQUIRE(_wfopen_s(&obstruction,localAppData.LogDirectory().c_str(),L"wb")==0&&obstruction); std::fclose(obstruction);
+    Logger obstructed; REQUIRE(!obstructed.Open(true));
+    FILE* fallback=nullptr; REQUIRE(tmpfile_s(&fallback)==0&&fallback); REQUIRE(obstructed.Print(fallback,L"capture continues")>=0); std::fclose(fallback);
     return 0;
 }

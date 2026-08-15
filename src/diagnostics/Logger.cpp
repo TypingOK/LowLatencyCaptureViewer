@@ -27,7 +27,9 @@ bool IsManagedLogFileName(std::wstring_view name) noexcept {
     const std::wstring_view body = name.substr(prefix.size(), name.size() - prefix.size() - 4);
     if (body.size() == 15 && body[8] == L'_' && IsDigits(body.substr(0, 8)) && IsDigits(body.substr(9, 6))) return true;
     const size_t part = body.find(L"_part");
-    return part == 15 && body[8] == L'_' && IsDigits(body.substr(0, 8)) && IsDigits(body.substr(9, 6)) && IsDigits(body.substr(20));
+    return part == 15 && body.size() == 22 && body[8] == L'_' &&
+        IsDigits(body.substr(0, 8)) && IsDigits(body.substr(9, 6)) &&
+        IsDigits(body.substr(20, 2));
 }
 
 Logger::~Logger() {
@@ -57,7 +59,7 @@ int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
         va_copy(measureArgs, savedArgs);
         const int chars = _vscwprintf(format, measureArgs);
         va_end(measureArgs);
-        if (chars < 0) { fclose(savedLogFile_); savedLogFile_ = nullptr; va_end(savedArgs); return result; }
+        if (chars < 0) { DisableSavedLogLocked(); va_end(savedArgs); return result; }
         std::vector<wchar_t> text(static_cast<size_t>(chars) + 1);
         va_list renderArgs;
         va_copy(renderArgs, savedArgs);
@@ -69,9 +71,9 @@ int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
         if (WideCharToMultiByte(CP_UTF8, 0, text.data(), chars, bytes.data(), byteCount, nullptr, nullptr) != byteCount) { va_end(savedArgs); return result; }
         const uint64_t recordBytes = bytes.size();
         if (recordBytes > limits_.maxPartBytes || recordBytes > limits_.maxTotalBytes) { va_end(savedArgs); return result; }
-        if (CurrentPartBytesLocked() + recordBytes > limits_.maxPartBytes && !OpenNextPartLocked()) { va_end(savedArgs); return result; }
-        if (!PruneLocked(recordBytes)) { fclose(savedLogFile_); savedLogFile_ = nullptr; va_end(savedArgs); return result; }
-        if (fwrite(bytes.data(), 1, bytes.size(), savedLogFile_) != bytes.size() || fflush(savedLogFile_) != 0) { fclose(savedLogFile_); savedLogFile_ = nullptr; }
+        if (CurrentPartBytesLocked() + recordBytes > limits_.maxPartBytes && !OpenNextPartLocked(recordBytes)) { va_end(savedArgs); return result; }
+        if (!PruneLocked(recordBytes)) { DisableSavedLogLocked(); va_end(savedArgs); return result; }
+        if (fwrite(bytes.data(), 1, bytes.size(), savedLogFile_) != bytes.size() || fflush(savedLogFile_) != 0) DisableSavedLogLocked();
     }
     va_end(savedArgs);
     return result;
@@ -108,7 +110,7 @@ bool Logger::Open(bool enabled) {
     EnsureUserDataDirectory();
     directory_ = LogDirectory();
     CreateDirectoryW(directory_.c_str(), nullptr);
-    if (!PruneLocked()) return false;
+    if (!PruneLocked(0, 1)) return false;
     SYSTEMTIME time{};
     GetLocalTime(&time);
     wchar_t stem[80]{};
@@ -125,23 +127,24 @@ bool Logger::Open(bool enabled) {
 
     savedLogFile_ = file;
     currentPath_ = path;
-    if (!PruneLocked()) { fclose(savedLogFile_); savedLogFile_ = nullptr; return false; }
-    if (!savedLogFile_) return false;
     PrintLocked(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
-    return true;
+    return savedLogFile_ != nullptr;
 }
 
-bool Logger::OpenNextPartLocked() {
+bool Logger::OpenNextPartLocked(uint64_t firstRecordBytes) {
     if (!savedLogFile_ || directory_.empty()) return false;
-    fclose(savedLogFile_);
-    savedLogFile_ = nullptr;
+    DisableSavedLogLocked();
+    if (!PruneLocked(firstRecordBytes, 1)) return false;
+    if (part_ >= 99) return false;
     ++part_;
     wchar_t suffix[24]{};
     swprintf_s(suffix, L"_part%02zu.log", part_);
     const std::wstring path = directory_ + L"\\" + sessionStem_ + suffix;
-    const bool opened = _wfopen_s(&savedLogFile_, path.c_str(), L"wb") == 0 && savedLogFile_;
-    if (opened) currentPath_ = path;
-    return opened && PruneLocked();
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file) return false;
+    savedLogFile_ = file;
+    currentPath_ = path;
+    return true;
 }
 
 uint64_t Logger::CurrentPartBytesLocked() const {
@@ -150,7 +153,7 @@ uint64_t Logger::CurrentPartBytesLocked() const {
     return position < 0 ? limits_.maxPartBytes : static_cast<uint64_t>(position);
 }
 
-bool Logger::PruneLocked(uint64_t reservedBytes) {
+bool Logger::PruneLocked(uint64_t reservedBytes, size_t reservedFiles) {
     namespace fs = std::filesystem;
     std::error_code error;
     if (directory_.empty()) return false;
@@ -159,22 +162,36 @@ bool Logger::PruneLocked(uint64_t reservedBytes) {
     struct File { fs::path path; fs::file_time_type time; };
     std::vector<File> files;
     const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * limits_.maxAgeDays);
-    for (const auto& entry : fs::directory_iterator(directory_, error)) {
-        if (error) return false;
-        const DWORD attributes = GetFileAttributesW(entry.path().c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
-        const fs::file_status status = entry.symlink_status(error);
-        if (error || status.type() != fs::file_type::regular) continue;
+    fs::directory_iterator iterator(directory_, error), end;
+    if (error) return false;
+    while (iterator != end) {
+        const fs::directory_entry entry = *iterator;
         const std::wstring name = entry.path().filename().wstring();
-        if (!IsManagedLogFileName(name)) continue;
+        if (IsManagedLogFileName(name)) {
+            const DWORD attributes = GetFileAttributesW(entry.path().c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES) return false;
+            if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                const fs::file_status status = entry.symlink_status(error);
+                if (error) return false;
+                if (status.type() == fs::file_type::regular) {
         const auto time = entry.last_write_time(error);
-        if (!error && time < cutoff) { if (!fs::remove(entry.path(), error) || error) return false; continue; }
-        if (!error) files.push_back({entry.path(), time});
+                    if (error) return false;
+                    if (time < cutoff && entry.path().wstring() != currentPath_) {
+                        if (!fs::remove(entry.path(), error) || error) return false;
+                    } else {
+                        files.push_back({entry.path(), time});
+                    }
+                }
+            }
+        }
+        iterator.increment(error);
+        if (error) return false;
     }
-    std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return a.time < b.time; });
+    std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return a.time != b.time ? a.time < b.time : a.path.native() < b.path.native(); });
     uint64_t total = 0;
-    for (const auto& file : files) { const auto size=fs::file_size(file.path,error); if(error)return false; total += static_cast<uint64_t>(size); }
-    while (!files.empty() && (files.size() > limits_.maxFiles || total + reservedBytes > limits_.maxTotalBytes)) {
+    for (const auto& file : files) { const auto size=fs::file_size(file.path,error); if(error)return false; if (size > UINT64_MAX-total) return false; total += static_cast<uint64_t>(size); }
+    if (reservedBytes > UINT64_MAX-total || reservedFiles > limits_.maxFiles) return false;
+    while (!files.empty() && (files.size() + reservedFiles > limits_.maxFiles || total + reservedBytes > limits_.maxTotalBytes)) {
         const auto candidate = std::find_if(files.begin(), files.end(), [&](const File& file) { return file.path.wstring() != currentPath_; });
         if (candidate == files.end()) return false;
         const auto size=fs::file_size(candidate->path,error); if(error)return false;
@@ -182,16 +199,18 @@ bool Logger::PruneLocked(uint64_t reservedBytes) {
         total -= static_cast<uint64_t>(size);
         files.erase(candidate);
     }
-    return total + reservedBytes <= limits_.maxTotalBytes && files.size() <= limits_.maxFiles;
+    return total + reservedBytes <= limits_.maxTotalBytes && files.size() + reservedFiles <= limits_.maxFiles;
+}
+
+void Logger::DisableSavedLogLocked() noexcept {
+    if (savedLogFile_) fclose(savedLogFile_);
+    savedLogFile_ = nullptr;
+    currentPath_.clear();
 }
 
 void Logger::Close() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (savedLogFile_) {
-        fclose(savedLogFile_);
-        savedLogFile_ = nullptr;
-        currentPath_.clear();
-    }
+    DisableSavedLogLocked();
 }
 
 int TeeFwprintf(FILE* stream, const wchar_t* format, ...) {

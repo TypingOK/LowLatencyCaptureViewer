@@ -16,5 +16,7 @@ int wmain() {
     Require(clipped.left == 32767 && clipped.right == -32768 && clipped.clipped);
     Require(!RequiresChannelMix({}));
     Require(RequiresChannelMix({100,200,100,AudioChannelMode::Stereo,false}));
+    const auto masterOnly = MixStereoFrame(20000, -20000, {200,100,100,AudioChannelMode::Stereo,false}, 2.0);
+    Require(masterOnly.left == 32767 && masterOnly.right == -32768 && masterOnly.clipped);
     return 0;
 }

@@ -16,9 +16,9 @@
 #include <vector>
 template <class T> void SafeRelease(T*& value) { if (value) { value->Release(); value = nullptr; } }
 WAVEFORMATEX PcmOutputFormat() { WAVEFORMATEX format{}; format.wFormatTag=WAVE_FORMAT_PCM; format.nChannels=kChannels; format.nSamplesPerSec=kSampleRate; format.wBitsPerSample=kBitsPerSample; format.nBlockAlign=format.nChannels*format.wBitsPerSample/8; format.nAvgBytesPerSec=format.nSamplesPerSec*format.nBlockAlign; return format; }
-double WasapiRenderer::TargetVolumeGain() const {
+double WasapiRenderer::TargetVolumeGain(const AudioMixSnapshot& controls) const {
     if (backgroundMuted_.load(std::memory_order_acquire)) return 0.0;
-    return context_.mixControls.Load().masterPercent / 100.0;
+    return controls.masterPercent / 100.0;
 }
 
 bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
@@ -254,7 +254,7 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
         DriftResampler driftResampler(context_.ring, context_.resamplerFrames);
         double filteredQueuedFrames = -1.0;
         double correctionPpm = 0.0;
-        double currentVolumeGain = TargetVolumeGain();
+        double currentVolumeGain = TargetVolumeGain(context_.mixControls.Load());
         bool audioStarted = false;
         const UINT32 queueTargetFrames = static_cast<UINT32>(
             settings_.pcmQueueTargetMs * kSampleRate / 1000);
@@ -353,7 +353,7 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
             }
             const AudioMixSnapshot mixControls = context_.mixControls.Load();
             const bool channelMix = RequiresChannelMix(mixControls);
-            const double targetVolumeGain = TargetVolumeGain();
+            const double targetVolumeGain = TargetVolumeGain(mixControls);
             uint64_t clipped = 0;
             if (got && (currentVolumeGain != 1.0 || targetVolumeGain != 1.0 || channelMix)) {
                 const double gainStep =

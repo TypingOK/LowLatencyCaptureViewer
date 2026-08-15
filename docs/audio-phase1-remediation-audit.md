@@ -13,7 +13,7 @@ Audit implementation: current working tree after the final remediation pass
 ## Real-time bodies
 
 - `AudioCaptureCallback::SampleCB` has no Logger call, `WaitFor*`, FFT call, `std::vector`, allocation expression, or mutex acquisition. Spectrum observation is a lossy fixed atomic sample store; ring push remains unconditional.
-- The normal `WasapiRenderer` event wake remains `WaitForMultipleObjects(..., 100)`. `temp` is allocated once after endpoint buffer creation, before the render loop. The loop adds one atomic mixer snapshot, fixed arithmetic and a relaxed clipped-frame increment only when a non-default channel control is active.
+- The normal `WasapiRenderer` event wake remains `WaitForMultipleObjects(..., 100)`. `temp` is allocated once after endpoint buffer creation, before the render loop. The loop loads one mixer snapshot, performs fixed arithmetic and uses one relaxed clipped-frame increment when clipping occurs.
 - `CalculateSpectrumBars` is only defined in `SpectrumAnalyzer.cpp`; neither callback nor WASAPI renderer calls it. It uses fixed 1024-element arrays and executes on the future UI diagnostic consumer.
 - Logger calls remain initialization/error-path behavior. No Logger call is introduced in the callback, ring, drift resampler, or render packet body.
 
@@ -21,13 +21,13 @@ Audit implementation: current working tree after the final remediation pass
 
 - `AudioOnlyCaptureGraph.cpp` creates only DirectShow audio filter graph components and `PcmAudioBranch`; it has no video pin, video callback, decoder, D3D11, DXGI, Media Foundation decoder, swapchain, preview or HWND dependency.
 - `AudioOnlyCaptureLinkTests` compiles and links the audio-only graph, PCM branch, DirectShow helpers, PCM ring, spectrum tap and diagnostics logger without video/D3D implementation sources or graphics libraries.
-- Audio-only cleanup calls graph stop, branch callback detachment/reset, `CaptureGraph::Reset`, source releases, then `CoUninitialize`.
+- Audio-only cleanup attempts graph stop, detaches the callback, releases local source/pin and branch graph references, destroys `CaptureGraph`, releases the callback object, then calls `CoUninitialize`.
 
 ## Diagnostics and ownership
 
 - `ApplicationState` owns `AudioMixControls`, `audioClippedFrames` and `AudioLatencyStats`; `AudioRuntimeContext` passes required references to WASAPI.
 - WASAPI resets latency statistics after successful `IAudioClient::Start`, including endpoint reopen. The stats writer is the render thread; UI reads atomically published snapshots and submits resets as requests.
-- Spectrum tap samples are independent of playback PCM. Each slot carries a writing/committed sequence stamp, so the UI discards a concurrently overwritten visualization window rather than waiting.
+- Spectrum tap samples are independent of playback PCM. A single lock-free 64-bit atomic commits each sequence tag together with its PCM sample. Enable state and sequence reservation share one atomic state, so disable/re-enable cannot admit a reservation from the previous epoch. The UI discards changed or overwritten windows without waiting.
 - Both combined and audio-only graphs stop best-effort, detach callbacks, destroy graph-owned filter references, destroy the graph, and only then release callback objects and their referenced state.
 - Logger pruning accepts only timestamped `LowLatencyCapture_YYYYMMDD_HHMMSS(_partNN).log` names, so unrelated log files are excluded.
 
@@ -36,10 +36,10 @@ Audit implementation: current working tree after the final remediation pass
 Fresh Release build and CTest against `build-refactor` completed after the final remediation pass:
 
 ```text
-13/13 tests passed
+14/14 tests passed
 SettingsRoundTripTests, LoggerTests, DeviceEnumeratorTests, AudioBufferTests,
 AudioMixerTests, SpectrumAnalyzerTests, AudioLatencyStatsTests,
-CaptureModePolicyTests, AudioOnlyCaptureLinkTests, LatestVideoFrameTests,
+CaptureModePolicyTests, AudioOnlyCaptureLinkTests, PcmAudioBranchTests, LatestVideoFrameTests,
 WindowSizingTests, OutputLayoutTests, ApplicationTests
 ```
 

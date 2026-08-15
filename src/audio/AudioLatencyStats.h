@@ -14,12 +14,14 @@ public:
     AudioLatencySnapshot Snapshot(uint64_t) const noexcept { return Snapshot(); }
 private:
     struct Bucket { uint64_t second=0, sum=0, count=0; };
+    struct ResetSlot { std::atomic<uint64_t> nowMs{0}, warmupMs{0}, ready{0}; };
     void ResetWriter(uint64_t nowMs, uint64_t warmupMs) noexcept;
     void Publish() noexcept;
     uint64_t warmupUntil_=0, sum_=0, count_=0;
     int64_t current_=-1, minimum_=-1, maximum_=-1;
     std::array<Bucket, 10> buckets_{};
-    std::atomic<uint64_t> resetPacked_{0}, resetRequest_{0}, processedReset_{0};
+    std::array<ResetSlot, 4> resetSlots_{};
+    std::atomic<uint64_t> resetReservation_{0}, resetRequest_{0}, processedReset_{0};
     std::atomic<uint64_t> generation_{0}, publishedSamples_{0};
     std::atomic<int64_t> publishedCurrent_{-1}, publishedMinimum_{-1}, publishedMaximum_{-1}, publishedAverage_{-1}, publishedRecentAverage_{-1};
 };

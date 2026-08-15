@@ -6,8 +6,14 @@ void AudioLatencyStats::ResetWriter(uint64_t nowMs, uint64_t warmupMs) noexcept 
     warmupUntil_ = nowMs + warmupMs; sum_ = count_ = 0; current_ = minimum_ = maximum_ = -1; buckets_ = {}; Publish();
 }
 void AudioLatencyStats::RequestReset(uint64_t nowMs, uint64_t warmupMs) noexcept {
-    resetPacked_.store((nowMs << 16) | (warmupMs & 0xffff), std::memory_order_relaxed);
-    resetRequest_.fetch_add(1, std::memory_order_release);
+    const uint64_t ticket = resetReservation_.fetch_add(1, std::memory_order_relaxed) + 1;
+    auto& slot = resetSlots_[ticket % resetSlots_.size()];
+    slot.nowMs.store(nowMs, std::memory_order_relaxed);
+    slot.warmupMs.store(warmupMs, std::memory_order_relaxed);
+    slot.ready.store(ticket, std::memory_order_release);
+    uint64_t published = resetRequest_.load(std::memory_order_relaxed);
+    while (published < ticket && !resetRequest_.compare_exchange_weak(
+        published, ticket, std::memory_order_release, std::memory_order_relaxed)) {}
 }
 void AudioLatencyStats::Publish() noexcept {
     generation_.fetch_add(1, std::memory_order_relaxed);
@@ -21,7 +27,15 @@ void AudioLatencyStats::Publish() noexcept {
 }
 void AudioLatencyStats::Observe(uint32_t ring, uint32_t resampler, uint32_t padding, uint64_t nowMs) noexcept {
     const uint64_t requested = resetRequest_.load(std::memory_order_acquire);
-    if (requested != processedReset_.load(std::memory_order_relaxed)) { const uint64_t packed=resetPacked_.load(std::memory_order_acquire); ResetWriter(packed >> 16, packed & 0xffff); processedReset_.store(requested, std::memory_order_release); }
+    if (requested != processedReset_.load(std::memory_order_relaxed)) {
+        auto& slot=resetSlots_[requested%resetSlots_.size()];
+        if(slot.ready.load(std::memory_order_acquire)==requested) {
+            const uint64_t now=slot.nowMs.load(std::memory_order_relaxed), warmup=slot.warmupMs.load(std::memory_order_relaxed);
+            if(slot.ready.load(std::memory_order_acquire)==requested) {
+                ResetWriter(now,warmup); processedReset_.store(requested,std::memory_order_release);
+            }
+        }
+    }
     if (nowMs < warmupUntil_) return;
     const int64_t value=(static_cast<int64_t>(ring)+resampler+padding)*1'000'000/48'000;
     current_=value; minimum_=minimum_<0?value:(std::min)(minimum_,value); maximum_=(std::max)(maximum_,value); sum_+=value; ++count_;

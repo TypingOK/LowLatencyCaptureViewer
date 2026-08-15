@@ -8,6 +8,8 @@
 #include <string>
 #include <thread>
 
+struct AudioMixSnapshot;
+
 class WasapiRenderer {
 public:
     explicit WasapiRenderer(AudioRuntimeContext context);
@@ -25,7 +27,7 @@ public:
 private:
     void ThreadMain();
     bool RunWasapi(bool reinitializingEndpoint);
-    double TargetVolumeGain() const;
+    double TargetVolumeGain(const AudioMixSnapshot& controls) const;
     void SetActiveEndpointName(std::wstring name);
 
     AppSettings settings_{};
