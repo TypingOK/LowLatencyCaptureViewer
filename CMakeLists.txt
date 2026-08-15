@@ -20,6 +20,13 @@ add_executable(LowLatencyCaptureViewer
     src/audio/DefaultEndpointWatcher.cpp
     src/audio/WasapiRenderer.cpp
     src/capture/AudioCaptureCallback.cpp
+    src/capture/VideoCaptureCallback.cpp
+    src/video/LatestVideoFrame.cpp
+    src/video/CompressedDecoder.cpp
+    src/video/D3D11Renderer.cpp
+    src/video/VideoFormats.cpp
+    src/diagnostics/OsdTextBuilder.cpp
+    src/diagnostics/RuntimeStats.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -105,6 +112,16 @@ if (BUILD_TESTING)
         target_compile_options(AudioBufferTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME AudioBufferTests COMMAND AudioBufferTests)
+
+    add_executable(LatestVideoFrameTests tests/LatestVideoFrameTests.cpp src/video/LatestVideoFrame.cpp)
+    target_include_directories(LatestVideoFrameTests PRIVATE src)
+    set_target_properties(LatestVideoFrameTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(LatestVideoFrameTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(LatestVideoFrameTests PRIVATE strmiids uuid)
+    if (MSVC)
+        target_compile_options(LatestVideoFrameTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME LatestVideoFrameTests COMMAND LatestVideoFrameTests)
 endif()
 
 target_compile_definitions(LowLatencyCaptureViewer PRIVATE
