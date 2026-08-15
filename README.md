@@ -125,6 +125,37 @@ even when its selected mode is supported.
 
 ## Low-latency audio
 
+### Audio-only monitoring
+
+The same executable offers **Video + Audio** and **Audio Only** in Settings.
+Audio Only opens a minimizable mixer and does not create a preview window,
+video capture branch, Media Foundation decoder, D3D11 renderer, or swapchain.
+It retains the same single PCM ring and WASAPI playback path.
+
+Removing the video preview does not guarantee lower audio latency. The displayed
+value is an app-internal estimate and excludes capture hardware, ADC, DAC,
+speaker, and acoustic delay.
+
+The mixer provides master, left, and right gain from 0-200%, mute, Stereo/Mono/
+Left to Both/Right to Both/Swap mapping, L/R peaks, clipping status, and exactly
+24 spectrum bars. Press `Tab` to expand app-internal latency diagnostics and
+reset statistics after warm-up. Minimizing keeps playback running but disables
+the spectrum tap and peak publication, removing that optional observation work.
+
+Audio-only preflight accepts only exact 48 kHz, 16-bit, stereo legacy or
+extensible PCM. It deliberately adds no input sample-rate converter. A sound
+card Line In can be selected as the capture-audio device; when using it, disable
+Windows **Listen to this device** because that creates a separate monitoring
+path with its own delay.
+
+Optional saved diagnostics apply to both modes. Managed files are named
+`LowLatencyCapture_YYYYMMDD_HHMMSS.log` with `_partNN` rotation and are stored
+under `%LOCALAPPDATA%\LowLatencyCaptureViewer\logs`. Each part is limited to
+2 MiB; at most five managed files, about 10 MiB total, and seven days are kept.
+Only filenames owned by this application are pruned. Raw PCM, video frames, and
+FFT arrays are not logged; recurring audio state is summarized at most once per
+ten seconds plus one final shutdown record.
+
 When **WASAPI Shared** is selected, the settings window checks whether the
 chosen endpoint supports `IAudioClient3`. When available, the viewer reads the
 endpoint's supported shared engine periods and starts an event-driven shared

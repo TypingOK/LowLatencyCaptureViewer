@@ -466,3 +466,17 @@ Zero-copy feasibility result:
 - One Filter Graph and one GC573 capture-filter instance remain.
 
 No companion executable is required.
+
+Task 9 selectable audio-only verification (2026-08-15):
+- Clean Visual Studio 2022 x64 Release configure/build completed in
+  build-audio-only-final with MSVC 19.44.35228.0 and /W4.
+- CTest Release completed 16/16 tests with zero failures.
+- The 10-second audio-mixer UI-only smoke completed with result=success and
+  explicitly reported capture graph, video pin, D3D11, and swapchain not created.
+- LoggerTests covered disabled logging, managed-name filtering, rotation,
+  file/count/total/age limits, concurrent sessions, and failure isolation.
+- Source audit confirms one playback PcmRingBuffer and no new playback queue,
+  whole-packet PCM copy, input resampler, callback wait/allocation/file I/O/FFT,
+  or WASAPI packet-loop allocation/file I/O/FFT/new wait.
+- GC515 USB audio and GC515 3.5 mm -> Line In hardware measurements are
+  사용자 측정 대기. No numeric end-to-end latency result is claimed.

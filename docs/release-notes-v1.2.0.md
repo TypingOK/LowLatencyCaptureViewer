@@ -1,0 +1,23 @@
+# Release notes v1.2.0
+
+## Selectable audio-only monitoring
+
+- One executable now offers **Video + Audio** and **Audio Only** modes.
+- Audio Only creates a compact mixer instead of a preview window and does not
+  construct the video pin, compressed decoder, D3D11 renderer, or swapchain.
+- The mixer provides master/left/right 0-200% gain, mute, channel mapping,
+  stereo peak meters, clipping status, 24 spectrum bars, and Tab diagnostics.
+- Input preflight requires exact 48 kHz, 16-bit, stereo PCM. No hidden 44.1 kHz
+  input resampler has been added.
+- Optional bounded logs are shared by both modes and use timestamped filenames.
+
+Removing the video preview does not guarantee lower audio latency. The displayed
+value is an app-internal estimate and excludes capture hardware, ADC, DAC,
+speaker, and acoustic delay.
+
+## Latency architecture
+
+The playback path remains DirectShow callback -> the single `PcmRingBuffer` ->
+optional existing drift resampler -> existing WASAPI render buffer. Spectrum,
+FFT, text formatting, and saved-log writes run outside the real-time callback
+and WASAPI packet paths. Hardware verification remains **사용자 측정 대기**.
