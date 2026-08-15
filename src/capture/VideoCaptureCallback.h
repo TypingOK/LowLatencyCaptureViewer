@@ -3,4 +3,7 @@
 #include "capture/DirectShowTypes.h"
 
 class LatestVideoFrame;
-ISampleGrabberCB* CreateVideoCaptureCallback(LatestVideoFrame& frame);
+using VideoStatisticsTrackingPredicate = bool (*)();
+ISampleGrabberCB* CreateVideoCaptureCallback(
+    LatestVideoFrame& frame,
+    VideoStatisticsTrackingPredicate statisticsTrackingActive);

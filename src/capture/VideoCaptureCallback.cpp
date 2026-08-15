@@ -6,7 +6,10 @@
 namespace {
 class VideoCaptureCallback final : public ISampleGrabberCB {
 public:
-    explicit VideoCaptureCallback(LatestVideoFrame& frame) : frame_(frame) {}
+    VideoCaptureCallback(
+        LatestVideoFrame& frame,
+        VideoStatisticsTrackingPredicate statisticsTrackingActive)
+        : frame_(frame), statisticsTrackingActive_(statisticsTrackingActive) {}
     STDMETHODIMP QueryInterface(REFIID riid, void** output) override {
         if (!output) return E_POINTER;
         if (riid == IID_IUnknown || riid == __uuidof(ISampleGrabberCB)) { *output = static_cast<ISampleGrabberCB*>(this); AddRef(); return S_OK; }
@@ -22,10 +25,20 @@ public:
             fwprintf(stderr, L"[video] DirectShow VRAM sample surface: %s (interface 0x%08X, surface 0x%08X)\n", SUCCEEDED(surfaceHr) && surface ? L"available" : L"not available", static_cast<unsigned>(configurationHr), static_cast<unsigned>(surfaceHr));
             if (surface) surface->Release(); if (configuration) configuration->Release();
         }
-        frame_.Replace(sample, true); return S_OK;
+        frame_.Replace(sample, statisticsTrackingActive_ &&
+                                   statisticsTrackingActive_());
+        return S_OK;
     }
     STDMETHODIMP BufferCB(double, BYTE*, long) override { return E_NOTIMPL; }
-private: std::atomic<ULONG> references_{1}; std::atomic<bool> surfaceCapabilityProbed_{false}; LatestVideoFrame& frame_;
+private:
+    std::atomic<ULONG> references_{1};
+    std::atomic<bool> surfaceCapabilityProbed_{false};
+    LatestVideoFrame& frame_;
+    VideoStatisticsTrackingPredicate statisticsTrackingActive_ = nullptr;
 };
 }
-ISampleGrabberCB* CreateVideoCaptureCallback(LatestVideoFrame& frame) { return new VideoCaptureCallback(frame); }
+ISampleGrabberCB* CreateVideoCaptureCallback(
+    LatestVideoFrame& frame,
+    VideoStatisticsTrackingPredicate statisticsTrackingActive) {
+    return new VideoCaptureCallback(frame, statisticsTrackingActive);
+}

@@ -25,8 +25,6 @@ add_executable(LowLatencyCaptureViewer
     src/video/CompressedDecoder.cpp
     src/video/D3D11Renderer.cpp
     src/video/VideoFormats.cpp
-    src/diagnostics/OsdTextBuilder.cpp
-    src/diagnostics/RuntimeStats.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -113,7 +111,10 @@ if (BUILD_TESTING)
     endif()
     add_test(NAME AudioBufferTests COMMAND AudioBufferTests)
 
-    add_executable(LatestVideoFrameTests tests/LatestVideoFrameTests.cpp src/video/LatestVideoFrame.cpp)
+    add_executable(LatestVideoFrameTests
+        tests/LatestVideoFrameTests.cpp
+        src/video/LatestVideoFrame.cpp
+        src/capture/VideoCaptureCallback.cpp)
     target_include_directories(LatestVideoFrameTests PRIVATE src)
     set_target_properties(LatestVideoFrameTests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_compile_definitions(LatestVideoFrameTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
