@@ -108,13 +108,14 @@ std::wstring HrText(HRESULT hr) {
 }
 
 void Logger::LogHr(const wchar_t* where, HRESULT hr) noexcept {
+    const wchar_t* safeWhere=where?where:L"(unknown)";
     try {
         const std::wstring text=HrText(hr);
-        if(Print(stderr,L"%s failed: 0x%08X %s\n",where,
+        if(Print(stderr,L"%s failed: 0x%08X %s\n",safeWhere,
                  static_cast<unsigned>(hr),text.c_str())>=0)return;
     } catch (...) {}
     std::fwprintf(stderr,L"%s failed: 0x%08X\n",
-                 where?where:L"(unknown)",static_cast<unsigned>(hr));
+                 safeWhere,static_cast<unsigned>(hr));
     std::fflush(stderr);
 }
 

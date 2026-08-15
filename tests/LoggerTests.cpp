@@ -120,6 +120,7 @@ int wmain() {
     REQUIRE(tmpfile_s(&stream) == 0);
     REQUIRE(stream != nullptr);
     REQUIRE(logger.Print(stream, L"value=%d", 42) >= 0);
+    logger.LogHr(nullptr,E_FAIL);
     std::rewind(stream);
 
     wchar_t line[32]{};
