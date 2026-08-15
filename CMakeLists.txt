@@ -16,6 +16,9 @@ add_executable(LowLatencyCaptureViewer
     src/capture/DeviceEnumerator.cpp
     src/audio/PcmRingBuffer.cpp
     src/audio/DriftResampler.cpp
+    src/audio/AudioMixer.cpp
+    src/audio/SpectrumAnalyzer.cpp
+    src/audio/AudioLatencyStats.cpp
     src/audio/AudioEndpointEnumerator.cpp
     src/audio/DefaultEndpointWatcher.cpp
     src/audio/WasapiRenderer.cpp
@@ -23,6 +26,8 @@ add_executable(LowLatencyCaptureViewer
     src/capture/VideoCaptureCallback.cpp
     src/capture/CaptureGraph.cpp
     src/capture/CaptureGraphRuntime.cpp
+    src/capture/AudioOnlyCaptureGraph.cpp
+    src/capture/CaptureModePolicy.cpp
     src/video/LatestVideoFrame.cpp
     src/video/CompressedDecoder.cpp
     src/video/D3D11Renderer.cpp
@@ -118,6 +123,42 @@ if (BUILD_TESTING)
         target_compile_options(AudioBufferTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME AudioBufferTests COMMAND AudioBufferTests)
+
+    add_executable(AudioMixerTests tests/AudioMixerTests.cpp src/audio/AudioMixer.cpp)
+    target_include_directories(AudioMixerTests PRIVATE src)
+    set_target_properties(AudioMixerTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(AudioMixerTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(AudioMixerTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME AudioMixerTests COMMAND AudioMixerTests)
+
+    add_executable(SpectrumAnalyzerTests tests/SpectrumAnalyzerTests.cpp src/audio/SpectrumAnalyzer.cpp)
+    target_include_directories(SpectrumAnalyzerTests PRIVATE src)
+    set_target_properties(SpectrumAnalyzerTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(SpectrumAnalyzerTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(SpectrumAnalyzerTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME SpectrumAnalyzerTests COMMAND SpectrumAnalyzerTests)
+
+    add_executable(AudioLatencyStatsTests tests/AudioLatencyStatsTests.cpp src/audio/AudioLatencyStats.cpp)
+    target_include_directories(AudioLatencyStatsTests PRIVATE src)
+    set_target_properties(AudioLatencyStatsTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(AudioLatencyStatsTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(AudioLatencyStatsTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME AudioLatencyStatsTests COMMAND AudioLatencyStatsTests)
+
+    add_executable(CaptureModePolicyTests tests/CaptureModePolicyTests.cpp src/capture/CaptureModePolicy.cpp)
+    target_include_directories(CaptureModePolicyTests PRIVATE src)
+    set_target_properties(CaptureModePolicyTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(CaptureModePolicyTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(CaptureModePolicyTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME CaptureModePolicyTests COMMAND CaptureModePolicyTests)
 
     add_executable(LatestVideoFrameTests
         tests/LatestVideoFrameTests.cpp

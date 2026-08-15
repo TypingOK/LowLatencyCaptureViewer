@@ -7,9 +7,16 @@
 #include <mutex>
 #include <string>
 
+struct LoggerLimits {
+    uint64_t maxPartBytes = 2ull * 1024 * 1024;
+    size_t maxFiles = 5;
+    int maxAgeDays = 7;
+};
+
 class Logger {
 public:
     Logger() = default;
+    explicit Logger(LoggerLimits limits) : limits_(limits) {}
     ~Logger();
 
     Logger(const Logger&) = delete;
@@ -26,8 +33,14 @@ private:
     int PrintV(FILE* stream, const wchar_t* format, va_list args);
     int PrintLocked(FILE* stream, const wchar_t* format, ...);
     int PrintVLocked(FILE* stream, const wchar_t* format, va_list args);
+    bool OpenNextPartLocked();
+    void PruneLocked();
 
     FILE* savedLogFile_ = nullptr;
+    LoggerLimits limits_{};
+    std::wstring directory_;
+    std::wstring sessionStem_;
+    size_t part_ = 0;
     std::mutex mutex_;
 };
 

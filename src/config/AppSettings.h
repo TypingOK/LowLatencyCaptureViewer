@@ -3,6 +3,8 @@
 #include "app/AppTypes.h"
 
 struct AppSettings {
+    RunMode runMode = RunMode::VideoAndAudio;
+    int audioOnlyHelpVersionSeen = 0;
     UiLanguage uiLanguage = UiLanguage::Auto;
     AudioMode audioMode = AudioMode::WasapiShared;
     int wasapiBufferMs = kRecommendedWasapiBufferMs;
@@ -10,6 +12,10 @@ struct AppSettings {
     DriftCorrectionMode driftCorrection = DriftCorrectionMode::Off;
     int pcmQueueTargetMs = kLowestPcmQueueMs;
     int volumePercent = 100;
+    int leftVolumePercent = 100;
+    int rightVolumePercent = 100;
+    AudioChannelMode channelMode = AudioChannelMode::Stereo;
+    bool audioMuted = false;
     bool allowVolumeBoost = false;
     VolumeHudPosition volumeHudPosition = VolumeHudPosition::TopLeft;
     bool muteWhenBackground = false;

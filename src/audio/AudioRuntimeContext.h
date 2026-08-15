@@ -3,6 +3,8 @@
 #include <atomic>
 #include <cstdint>
 
+class AudioLatencyStats;
+
 struct AudioRuntimeContext {
     PcmRingBuffer& ring;
     std::atomic<UINT32>& actualBufferFrames;
@@ -23,4 +25,5 @@ struct AudioRuntimeContext {
     std::atomic<uint64_t>& underruns;
     std::atomic<uint64_t>& trackingStartMs;
     std::atomic<uint64_t>& overlayGeneration;
+    AudioLatencyStats* latencyStats = nullptr;
 };

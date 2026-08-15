@@ -52,15 +52,23 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
     wchar_t relativeWindowSize[8]{}, relativeWindowScale[16]{}, borderlessWindow[8]{};
     wchar_t windowSnap[8]{}, windowX[32]{}, windowY[32]{}, monitorDevice[64]{};
     wchar_t saveLog[8]{}, showDiagnosticConsole[8]{}, skipStartupSettings[8]{};
+    wchar_t runMode[32]{}, audioOnlyHelpVersionSeen[16]{}, leftVolume[16]{}, rightVolume[16]{};
+    wchar_t channelMode[32]{}, audioMuted[8]{};
 
     ReadIni(path, L"General", L"Language", L"Auto", language);
     ReadIni(path, L"General", L"SkipStartupSettings", L"0", skipStartupSettings);
+    ReadIni(path, L"General", L"RunMode", L"VideoAndAudio", runMode);
+    ReadIni(path, L"General", L"AudioOnlyHelpVersionSeen", L"0", audioOnlyHelpVersionSeen);
     ReadIni(path, L"Audio", L"Mode", L"Shared", audio);
     ReadIni(path, L"Audio", L"BufferMs", L"20", bufferMs);
     ReadIni(path, L"Audio", L"SharedPeriodFrames", L"0", sharedPeriodFrames);
     ReadIni(path, L"Audio", L"DriftCorrection", L"Off", driftCorrection);
     ReadIni(path, L"Audio", L"PcmQueueTargetMs", L"", pcmQueueTargetMs);
     ReadIni(path, L"Audio", L"Volume", L"100", volume);
+    ReadIni(path, L"Audio", L"LeftVolume", L"100", leftVolume);
+    ReadIni(path, L"Audio", L"RightVolume", L"100", rightVolume);
+    ReadIni(path, L"Audio", L"ChannelMode", L"Stereo", channelMode);
+    ReadIni(path, L"Audio", L"Muted", L"0", audioMuted);
     ReadIni(path, L"Audio", L"AllowVolumeBoost", L"0", allowVolumeBoost);
     ReadIni(path, L"Audio", L"VolumeHudPosition", L"TopLeft", volumeHudPosition);
     ReadIni(path, L"Audio", L"MuteWhenBackground", L"0", muteWhenBackground);
@@ -85,6 +93,8 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
 
     settings.uiLanguage = _wcsicmp(language, L"English") == 0 ? UiLanguage::English :
         _wcsicmp(language, L"Korean") == 0 ? UiLanguage::Korean : UiLanguage::Auto;
+    settings.runMode = _wcsicmp(runMode, L"AudioOnly") == 0 ? RunMode::AudioOnly : RunMode::VideoAndAudio;
+    settings.audioOnlyHelpVersionSeen = std::max(0, static_cast<int>(wcstol(audioOnlyHelpVersionSeen, nullptr, 10)));
     settings.audioMode = _wcsicmp(audio, L"Exclusive") == 0 ?
         AudioMode::WasapiExclusive : AudioMode::WasapiShared;
     const int requestedBufferMs = static_cast<int>(wcstol(bufferMs, nullptr, 10));
@@ -107,6 +117,13 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
         settings.allowVolumeBoost ? kMaximumVolumePercent : 100);
     settings.volumePercent = std::clamp(((loadedVolume + 2) / 5) * 5, 0,
         settings.allowVolumeBoost ? kMaximumVolumePercent : 100);
+    settings.leftVolumePercent = std::clamp(static_cast<int>(wcstol(leftVolume, nullptr, 10)), 0, kMaximumVolumePercent);
+    settings.rightVolumePercent = std::clamp(static_cast<int>(wcstol(rightVolume, nullptr, 10)), 0, kMaximumVolumePercent);
+    settings.channelMode = _wcsicmp(channelMode, L"Mono") == 0 ? AudioChannelMode::Mono :
+        _wcsicmp(channelMode, L"LeftToBoth") == 0 ? AudioChannelMode::LeftToBoth :
+        _wcsicmp(channelMode, L"RightToBoth") == 0 ? AudioChannelMode::RightToBoth :
+        _wcsicmp(channelMode, L"Swap") == 0 ? AudioChannelMode::Swap : AudioChannelMode::Stereo;
+    settings.audioMuted = IsOne(audioMuted);
     settings.volumeHudPosition = _wcsicmp(volumeHudPosition, L"TopRight") == 0 ? VolumeHudPosition::TopRight :
         _wcsicmp(volumeHudPosition, L"BottomLeft") == 0 ? VolumeHudPosition::BottomLeft :
         _wcsicmp(volumeHudPosition, L"BottomRight") == 0 ? VolumeHudPosition::BottomRight : VolumeHudPosition::TopLeft;
@@ -148,26 +165,38 @@ bool SaveSettingsTo(const AppSettings& settings, const std::wstring& path) {
         settings.uiLanguage == UiLanguage::English ? L"English" : L"Auto";
     const auto& video = VideoPresetInfoFor(settings.videoPreset);
     wchar_t bufferMs[16]{}, sharedPeriodFrames[16]{}, pcmQueueTargetMs[16]{}, volume[16]{};
+    wchar_t leftVolume[16]{}, rightVolume[16]{}, audioOnlyHelpVersionSeen[16]{};
     wchar_t resolution[32]{}, frameRate[16]{}, relativeScale[16]{};
     swprintf_s(bufferMs, L"%d", settings.wasapiBufferMs);
     swprintf_s(sharedPeriodFrames, L"%u", settings.wasapiSharedPeriodFrames);
     swprintf_s(pcmQueueTargetMs, L"%d", settings.pcmQueueTargetMs);
     swprintf_s(volume, L"%d", settings.volumePercent);
+    swprintf_s(leftVolume, L"%d", settings.leftVolumePercent);
+    swprintf_s(rightVolume, L"%d", settings.rightVolumePercent);
+    swprintf_s(audioOnlyHelpVersionSeen, L"%d", settings.audioOnlyHelpVersionSeen);
     swprintf_s(resolution, L"%dx%d", video.width, video.height);
     swprintf_s(frameRate, L"%d", settings.videoFrameRate);
     swprintf_s(relativeScale, L"%d", settings.relativeWindowScalePpm);
     const wchar_t* hudPosition = settings.volumeHudPosition == VolumeHudPosition::TopRight ? L"TopRight" :
         settings.volumeHudPosition == VolumeHudPosition::BottomLeft ? L"BottomLeft" :
         settings.volumeHudPosition == VolumeHudPosition::BottomRight ? L"BottomRight" : L"TopLeft";
+    const wchar_t* channelMode = settings.channelMode == AudioChannelMode::Mono ? L"Mono" :
+        settings.channelMode == AudioChannelMode::LeftToBoth ? L"LeftToBoth" :
+        settings.channelMode == AudioChannelMode::RightToBoth ? L"RightToBoth" :
+        settings.channelMode == AudioChannelMode::Swap ? L"Swap" : L"Stereo";
     bool ok = true;
     const auto write = [&](const wchar_t* section, const wchar_t* key, const wchar_t* value) {
         ok = WriteIni(section, key, value, path) && ok;
     };
     write(L"General", L"Language", language); write(L"General", L"SkipStartupSettings", settings.skipStartupSettings ? L"1" : L"0");
+    write(L"General", L"RunMode", settings.runMode == RunMode::AudioOnly ? L"AudioOnly" : L"VideoAndAudio");
+    write(L"General", L"AudioOnlyHelpVersionSeen", audioOnlyHelpVersionSeen);
     write(L"Audio", L"Mode", settings.audioMode == AudioMode::WasapiExclusive ? L"Exclusive" : L"Shared");
     write(L"Audio", L"BufferMs", bufferMs); write(L"Audio", L"SharedPeriodFrames", sharedPeriodFrames);
     write(L"Audio", L"DriftCorrection", settings.driftCorrection == DriftCorrectionMode::Resample ? L"Resample" : L"Off");
     write(L"Audio", L"PcmQueueTargetMs", pcmQueueTargetMs); write(L"Audio", L"Volume", volume);
+    write(L"Audio", L"LeftVolume", leftVolume); write(L"Audio", L"RightVolume", rightVolume);
+    write(L"Audio", L"ChannelMode", channelMode); write(L"Audio", L"Muted", settings.audioMuted ? L"1" : L"0");
     write(L"Audio", L"AllowVolumeBoost", settings.allowVolumeBoost ? L"1" : L"0"); write(L"Audio", L"VolumeHudPosition", hudPosition);
     write(L"Audio", L"MuteWhenBackground", settings.muteWhenBackground ? L"1" : L"0"); write(L"Audio", L"OutputDeviceId", settings.audioOutputDeviceId.c_str());
     write(L"Video", L"Resolution", resolution); write(L"Video", L"CaptureDeviceId", settings.captureDeviceId.c_str());

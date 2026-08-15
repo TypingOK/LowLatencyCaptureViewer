@@ -3,6 +3,10 @@
 #include "config/AppPaths.h"
 
 #include <cstdarg>
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <vector>
 
 namespace {
 
@@ -38,6 +42,10 @@ int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
     if (savedLogFile_ && savedLogFile_ != stream) {
         vfwprintf(savedLogFile_, format, fileArgs);
         fflush(savedLogFile_);
+        if (limits_.maxPartBytes &&
+            _ftelli64(savedLogFile_) >= static_cast<__int64>(limits_.maxPartBytes)) {
+            OpenNextPartLocked();
+        }
     }
     va_end(fileArgs);
     return result;
@@ -72,15 +80,17 @@ bool Logger::Open(bool enabled) {
     if (savedLogFile_) return true;
 
     EnsureUserDataDirectory();
-    const std::wstring directory = LogDirectory();
-    CreateDirectoryW(directory.c_str(), nullptr);
+    directory_ = LogDirectory();
+    CreateDirectoryW(directory_.c_str(), nullptr);
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    wchar_t name[96]{};
-    swprintf_s(name, L"LowLatencyCapture_%04u%02u%02u_%02u%02u%02u.log",
+    wchar_t stem[80]{};
+    swprintf_s(stem, L"LowLatencyCapture_%04u%02u%02u_%02u%02u%02u",
                time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute,
                time.wSecond);
-    const std::wstring path = directory + L"\\" + name;
+    sessionStem_ = stem;
+    part_ = 1;
+    const std::wstring path = directory_ + L"\\" + sessionStem_ + L".log";
     FILE* file = nullptr;
     if (_wfopen_s(&file, path.c_str(), L"wt, ccs=UTF-8") != 0 || !file) {
         return false;
@@ -89,6 +99,41 @@ bool Logger::Open(bool enabled) {
     savedLogFile_ = file;
     PrintLocked(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
     return true;
+}
+
+bool Logger::OpenNextPartLocked() {
+    if (!savedLogFile_ || directory_.empty()) return false;
+    fclose(savedLogFile_);
+    savedLogFile_ = nullptr;
+    ++part_;
+    wchar_t suffix[24]{};
+    swprintf_s(suffix, L"_part%02zu.log", part_);
+    const std::wstring path = directory_ + L"\\" + sessionStem_ + suffix;
+    const bool opened = _wfopen_s(&savedLogFile_, path.c_str(), L"wt, ccs=UTF-8") == 0 && savedLogFile_;
+    PruneLocked();
+    return opened;
+}
+
+void Logger::PruneLocked() {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (directory_.empty()) return;
+    struct File { fs::path path; fs::file_time_type time; };
+    std::vector<File> files;
+    const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * limits_.maxAgeDays);
+    for (const auto& entry : fs::directory_iterator(directory_, error)) {
+        if (error || !entry.is_regular_file(error)) continue;
+        const std::wstring name = entry.path().filename().wstring();
+        if (name.rfind(L"LowLatencyCapture_", 0) != 0 || entry.path().extension() != L".log") continue;
+        const auto time = entry.last_write_time(error);
+        if (!error && time < cutoff) { fs::remove(entry.path(), error); continue; }
+        if (!error) files.push_back({entry.path(), time});
+    }
+    std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return a.time < b.time; });
+    while (files.size() > limits_.maxFiles) {
+        fs::remove(files.front().path, error);
+        files.erase(files.begin());
+    }
 }
 
 void Logger::Close() {

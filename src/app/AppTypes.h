@@ -22,6 +22,8 @@ inline constexpr int kWasapiBufferOptionsMs[] = {5, 10, 15, 20, 30, 40};
 inline constexpr int kPcmQueueOptionsMs[] = {10, 15, 20, 30};
 
 enum class AudioMode { WasapiShared, WasapiExclusive };
+enum class RunMode { VideoAndAudio, AudioOnly };
+enum class AudioChannelMode { Stereo, Mono, LeftToBoth, RightToBoth, Swap };
 enum class DriftCorrectionMode { Off, Resample };
 enum class VolumeHudPosition { TopLeft, TopRight, BottomLeft, BottomRight };
 enum class VideoPreset { R1920x1080, R2560x1440, R3840x2160 };

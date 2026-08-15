@@ -3,6 +3,7 @@
 #include "audio/AudioEndpointEnumerator.h"
 #include "audio/DefaultEndpointWatcher.h"
 #include "audio/DriftResampler.h"
+#include "audio/AudioLatencyStats.h"
 #include "diagnostics/Logger.h"
 #include <audioclient.h>
 #include <avrt.h>
@@ -278,6 +279,10 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
             if (FAILED(client->GetCurrentPadding(&padding))) continue;
             context_.wasapiPaddingFrames.store(padding,
                                              std::memory_order_release);
+            if (context_.latencyStats) context_.latencyStats->Observe(
+                context_.ringFrames.load(std::memory_order_acquire),
+                context_.resamplerFrames.load(std::memory_order_acquire), padding,
+                GetTickCount64());
 
             const UINT32 writable = bufferFrames > padding ? bufferFrames - padding : 0;
             if (!writable) continue;

@@ -48,10 +48,13 @@ private:
 };
 
 void AssertEqual(const AppSettings& actual, const AppSettings& expected) {
+    REQUIRE(actual.runMode == expected.runMode); REQUIRE(actual.audioOnlyHelpVersionSeen == expected.audioOnlyHelpVersionSeen);
     REQUIRE(actual.uiLanguage == expected.uiLanguage); REQUIRE(actual.audioMode == expected.audioMode);
     REQUIRE(actual.wasapiBufferMs == expected.wasapiBufferMs); REQUIRE(actual.wasapiSharedPeriodFrames == expected.wasapiSharedPeriodFrames);
     REQUIRE(actual.driftCorrection == expected.driftCorrection); REQUIRE(actual.pcmQueueTargetMs == expected.pcmQueueTargetMs);
     REQUIRE(actual.volumePercent == expected.volumePercent); REQUIRE(actual.allowVolumeBoost == expected.allowVolumeBoost);
+    REQUIRE(actual.leftVolumePercent == expected.leftVolumePercent); REQUIRE(actual.rightVolumePercent == expected.rightVolumePercent);
+    REQUIRE(actual.channelMode == expected.channelMode); REQUIRE(actual.audioMuted == expected.audioMuted);
     REQUIRE(actual.volumeHudPosition == expected.volumeHudPosition); REQUIRE(actual.muteWhenBackground == expected.muteWhenBackground);
     REQUIRE(actual.presentationMode == expected.presentationMode); REQUIRE(actual.scalingMode == expected.scalingMode);
     REQUIRE(actual.videoPreset == expected.videoPreset); REQUIRE(actual.pixelFormat == expected.pixelFormat);
@@ -69,6 +72,8 @@ void AssertEqual(const AppSettings& actual, const AppSettings& expected) {
 
 int wmain() {
     AppSettings expected{};
+    expected.runMode = RunMode::AudioOnly;
+    expected.audioOnlyHelpVersionSeen = 2;
     expected.uiLanguage = UiLanguage::English;
     expected.audioMode = AudioMode::WasapiExclusive;
     expected.wasapiBufferMs = 40;
@@ -76,6 +81,10 @@ int wmain() {
     expected.driftCorrection = DriftCorrectionMode::Resample;
     expected.pcmQueueTargetMs = 30;
     expected.volumePercent = 175;
+    expected.leftVolumePercent = 150;
+    expected.rightVolumePercent = 75;
+    expected.channelMode = AudioChannelMode::Swap;
+    expected.audioMuted = true;
     expected.allowVolumeBoost = true;
     expected.volumeHudPosition = VolumeHudPosition::BottomRight;
     expected.muteWhenBackground = true;

@@ -2,6 +2,7 @@
 
 #include "app/AppTypes.h"
 #include "audio/PcmRingBuffer.h"
+#include "audio/SpectrumAnalyzer.h"
 
 #include <chrono>
 #include <algorithm>
@@ -10,8 +11,8 @@ namespace {
 class AudioCaptureCallback final : public ISampleGrabberCB {
 public:
     AudioCaptureCallback(PcmRingBuffer& ring, AudioCaptureStats stats,
-                         std::atomic<uint64_t>& trackingStartMs)
-        : ring_(ring), stats_(stats), trackingStartMs_(trackingStartMs) {}
+                         std::atomic<uint64_t>& trackingStartMs, SpectrumSampleTap* spectrumTap)
+        : ring_(ring), stats_(stats), trackingStartMs_(trackingStartMs), spectrumTap_(spectrumTap) {}
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         if (riid == IID_IUnknown || riid == __uuidof(ISampleGrabberCB)) {
@@ -44,17 +45,19 @@ public:
         previous_ = now; hasPrevious_ = true;
         stats_.lastCallbackMs.store(nowMs, std::memory_order_release);
         if (tracking) { stats_.callbacks.fetch_add(1, std::memory_order_relaxed); stats_.frames.fetch_add(frameCount, std::memory_order_relaxed); }
-        ring_.Push(reinterpret_cast<const int16_t*>(data), frameCount, tracking, nowMs);
+        const auto* pcm = reinterpret_cast<const int16_t*>(data);
+        if (spectrumTap_) spectrumTap_->ObserveStereo(pcm, frameCount);
+        ring_.Push(pcm, frameCount, tracking, nowMs);
         return S_OK;
     }
     STDMETHODIMP BufferCB(double, BYTE*, long) override { return E_NOTIMPL; }
 private:
     std::atomic<ULONG> references_{1}; PcmRingBuffer& ring_; AudioCaptureStats stats_; std::atomic<uint64_t>& trackingStartMs_;
-    std::chrono::steady_clock::time_point previous_{}; bool hasPrevious_ = false;
+    std::chrono::steady_clock::time_point previous_{}; bool hasPrevious_ = false; SpectrumSampleTap* spectrumTap_ = nullptr;
 };
 }
 
 ISampleGrabberCB* CreateAudioCaptureCallback(PcmRingBuffer& ring, AudioCaptureStats stats,
-                                             std::atomic<uint64_t>& trackingStartMs) {
-    return new AudioCaptureCallback(ring, stats, trackingStartMs);
+                                             std::atomic<uint64_t>& trackingStartMs, SpectrumSampleTap* spectrumTap) {
+    return new AudioCaptureCallback(ring, stats, trackingStartMs, spectrumTap);
 }

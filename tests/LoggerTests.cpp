@@ -139,5 +139,16 @@ int wmain() {
     const auto logs = LogFiles(localAppData.LogDirectory());
     REQUIRE(logs.size() == 1);
     REQUIRE(FileContains(logs.front(), L"concurrent-marker=42"));
+
+    LoggerLimits limits{};
+    limits.maxPartBytes = 32;
+    limits.maxFiles = 2;
+    limits.maxAgeDays = 7;
+    Logger rotatingLogger(limits);
+    REQUIRE(rotatingLogger.Open(true));
+    REQUIRE(rotatingLogger.Print(stderr, L"0123456789012345678901234567890123456789\n") >= 0);
+    REQUIRE(rotatingLogger.Print(stderr, L"rotation-marker\n") >= 0);
+    rotatingLogger.Close();
+    REQUIRE(LogFiles(localAppData.LogDirectory()).size() <= 2);
     return 0;
 }
