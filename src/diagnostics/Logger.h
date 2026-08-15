@@ -24,6 +24,8 @@ private:
     friend int TeeFwprintf(FILE* stream, const wchar_t* format, ...);
 
     int PrintV(FILE* stream, const wchar_t* format, va_list args);
+    int PrintLocked(FILE* stream, const wchar_t* format, ...);
+    int PrintVLocked(FILE* stream, const wchar_t* format, va_list args);
 
     FILE* savedLogFile_ = nullptr;
     std::mutex mutex_;

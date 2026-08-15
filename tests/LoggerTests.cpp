@@ -1,10 +1,18 @@
 #include "diagnostics/Logger.h"
 
+#include <windows.h>
+
+#include <algorithm>
+#include <barrier>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <filesystem>
 #include <iterator>
+#include <string>
+#include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace {
 
@@ -16,6 +24,73 @@ void Require(bool condition, const char* expression) {
 }
 
 #define REQUIRE(expression) Require((expression), #expression)
+
+class TemporaryLocalAppData {
+public:
+    TemporaryLocalAppData() {
+        wchar_t directory[MAX_PATH]{};
+        const DWORD length = GetTempPathW(ARRAYSIZE(directory), directory);
+        REQUIRE(length > 0 && length < ARRAYSIZE(directory));
+
+        wchar_t path[MAX_PATH]{};
+        REQUIRE(GetTempFileNameW(directory, L"LLC", 0, path) != 0);
+        REQUIRE(DeleteFileW(path) != 0);
+        REQUIRE(CreateDirectoryW(path, nullptr) != 0);
+        path_ = path;
+
+        const DWORD originalLength = GetEnvironmentVariableW(
+            L"LOCALAPPDATA", originalValue_, ARRAYSIZE(originalValue_));
+        hadOriginalValue_ = originalLength > 0 &&
+                            originalLength < ARRAYSIZE(originalValue_);
+        REQUIRE(SetEnvironmentVariableW(L"LOCALAPPDATA", path_.c_str()) != 0);
+    }
+
+    ~TemporaryLocalAppData() {
+        SetEnvironmentVariableW(
+            L"LOCALAPPDATA", hadOriginalValue_ ? originalValue_ : nullptr);
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+
+    TemporaryLocalAppData(const TemporaryLocalAppData&) = delete;
+    TemporaryLocalAppData& operator=(const TemporaryLocalAppData&) = delete;
+
+    std::filesystem::path LogDirectory() const {
+        return std::filesystem::path(path_) /
+               L"LowLatencyCaptureViewer" / L"logs";
+    }
+
+private:
+    std::wstring path_;
+    wchar_t originalValue_[32768]{};
+    bool hadOriginalValue_ = false;
+};
+
+std::vector<std::filesystem::path> LogFiles(
+    const std::filesystem::path& directory) {
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        if (entry.is_regular_file()) files.push_back(entry.path());
+    }
+    return files;
+}
+
+bool FileContains(const std::filesystem::path& path, const wchar_t* marker) {
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"rt, ccs=UTF-8") != 0 || !file) {
+        return false;
+    }
+    wchar_t line[512]{};
+    bool found = false;
+    while (std::fgetws(line, static_cast<int>(std::size(line)), file)) {
+        if (std::wcsstr(line, marker)) {
+            found = true;
+            break;
+        }
+    }
+    std::fclose(file);
+    return found;
+}
 
 }  // namespace
 
@@ -39,5 +114,30 @@ int wmain() {
 
     logger.Close();
     logger.Close();
+
+    TemporaryLocalAppData localAppData;
+    Logger savedLogger;
+    constexpr size_t workerCount = 32;
+    std::barrier start(static_cast<std::ptrdiff_t>(workerCount + 1));
+    std::vector<int> results(workerCount, 0);
+    std::vector<std::thread> workers;
+    workers.reserve(workerCount);
+    for (size_t index = 0; index < workerCount; ++index) {
+        workers.emplace_back([&savedLogger, &start, &results, index] {
+            start.arrive_and_wait();
+            results[index] = savedLogger.Open(true) ? 1 : 0;
+        });
+    }
+    start.arrive_and_wait();
+    for (auto& worker : workers) worker.join();
+
+    REQUIRE(std::all_of(results.begin(), results.end(),
+                        [](int result) { return result == 1; }));
+    REQUIRE(savedLogger.Print(stderr, L"concurrent-marker=%d\n", 42) >= 0);
+    savedLogger.Close();
+
+    const auto logs = LogFiles(localAppData.LogDirectory());
+    REQUIRE(logs.size() == 1);
+    REQUIRE(FileContains(logs.front(), L"concurrent-marker=42"));
     return 0;
 }

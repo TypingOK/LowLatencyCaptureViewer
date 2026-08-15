@@ -19,6 +19,18 @@ Logger::~Logger() {
 
 int Logger::PrintV(FILE* stream, const wchar_t* format, va_list args) {
     std::lock_guard<std::mutex> lock(mutex_);
+    return PrintVLocked(stream, format, args);
+}
+
+int Logger::PrintLocked(FILE* stream, const wchar_t* format, ...) {
+    va_list args;
+    va_start(args, format);
+    const int result = PrintVLocked(stream, format, args);
+    va_end(args);
+    return result;
+}
+
+int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
     va_list fileArgs;
     va_copy(fileArgs, args);
     const int result = vfwprintf(stream, format, args);
@@ -56,10 +68,8 @@ void Logger::LogHr(const wchar_t* where, HRESULT hr) {
 
 bool Logger::Open(bool enabled) {
     if (!enabled) return true;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (savedLogFile_) return true;
-    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (savedLogFile_) return true;
 
     EnsureUserDataDirectory();
     const std::wstring directory = LogDirectory();
@@ -76,15 +86,8 @@ bool Logger::Open(bool enabled) {
         return false;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (savedLogFile_) {
-            fclose(file);
-            return true;
-        }
-        savedLogFile_ = file;
-    }
-    Print(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
+    savedLogFile_ = file;
+    PrintLocked(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
     return true;
 }
 
