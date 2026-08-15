@@ -18,12 +18,34 @@ void Require(bool condition, const char* expression) {
 
 #define REQUIRE(expression) Require((expression), #expression)
 
-std::wstring TemporarySettingsPath() {
-    wchar_t directory[MAX_PATH]{};
-    const DWORD length = GetTempPathW(ARRAYSIZE(directory), directory);
-    REQUIRE(length > 0 && length < ARRAYSIZE(directory));
-    return std::wstring(directory) + L"LowLatencyCaptureViewer_SettingsRoundTrip.ini";
-}
+class TemporarySettingsFile {
+public:
+    TemporarySettingsFile() {
+        wchar_t directory[MAX_PATH]{};
+        const DWORD length = GetTempPathW(ARRAYSIZE(directory), directory);
+        REQUIRE(length > 0 && length < ARRAYSIZE(directory));
+
+        wchar_t path[MAX_PATH]{};
+        REQUIRE(GetTempFileNameW(directory, L"LLC", 0, path) != 0);
+        path_ = path;
+    }
+
+    ~TemporarySettingsFile() {
+        if (!path_.empty()) {
+            DeleteFileW(path_.c_str());
+        }
+    }
+
+    TemporarySettingsFile(const TemporarySettingsFile&) = delete;
+    TemporarySettingsFile& operator=(const TemporarySettingsFile&) = delete;
+
+    const std::wstring& Path() const {
+        return path_;
+    }
+
+private:
+    std::wstring path_;
+};
 
 void AssertEqual(const AppSettings& actual, const AppSettings& expected) {
     REQUIRE(actual.uiLanguage == expected.uiLanguage); REQUIRE(actual.audioMode == expected.audioMode);
@@ -76,8 +98,12 @@ int wmain() {
     // Window position is written independently by PersistWindowPosition.
     expected.hasWindowPosition = false;
 
-    const std::wstring path = TemporarySettingsPath();
-    DeleteFileW(path.c_str());
+    TemporarySettingsFile settingsFile;
+    TemporarySettingsFile collisionProbe;
+    const std::wstring& path = settingsFile.Path();
+    REQUIRE(path != collisionProbe.Path());
+    REQUIRE(GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
+    REQUIRE(GetFileAttributesW(collisionProbe.Path().c_str()) != INVALID_FILE_ATTRIBUTES);
 
     REQUIRE(SaveSettingsTo(expected, path));
     const AppSettings actual = LoadSettingsFrom(path);
@@ -92,6 +118,5 @@ int wmain() {
     REQUIRE(positioned.windowY == 280);
     REQUIRE(positioned.monitorDevice == L"\\\\.\\DISPLAY9");
 
-    DeleteFileW(path.c_str());
     return 0;
 }
