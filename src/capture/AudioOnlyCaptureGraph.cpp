@@ -91,15 +91,11 @@ bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime &runtime) {
     } else {
       hr =
           FindCaptureFilter(runtime.settings.captureDeviceId, &source, nullptr);
-      if (SUCCEEDED(hr)) {
-        hr = FindEffectiveAudioPin(source, &audioPin);
-      }
     }
     if (FAILED(hr) || FAILED(hr = graph.Create()) ||
         FAILED(hr = graph.graph()->AddFilter(source, L"Audio Capture")))
       break;
-    if (!audioPin && FAILED(hr = FindOutputPinByMajorType(
-                                source, MEDIATYPE_Audio, &audioPin)))
+    if (!audioPin && FAILED(hr = FindEffectiveAudioPin(source, &audioPin)))
       break;
     SuggestCaptureBuffer(audioPin);
     if (FAILED(hr = audioBranch.Connect(
