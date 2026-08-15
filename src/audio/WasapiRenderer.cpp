@@ -14,23 +14,22 @@
 #include <vector>
 template <class T> void SafeRelease(T*& value) { if (value) { value->Release(); value = nullptr; } }
 WAVEFORMATEX PcmOutputFormat() { WAVEFORMATEX format{}; format.wFormatTag=WAVE_FORMAT_PCM; format.nChannels=kChannels; format.nSamplesPerSec=kSampleRate; format.wBitsPerSample=kBitsPerSample; format.nBlockAlign=format.nChannels*format.wBitsPerSample/8; format.nAvgBytesPerSec=format.nSamplesPerSec*format.nBlockAlign; return format; }
-double TargetAudioVolumeGain() {
-    if (g_backgroundAudioMuted.load(std::memory_order_acquire)) return 0.0;
-    return g_volumePercent.load(std::memory_order_acquire) / 100.0;
+double WasapiRenderer::TargetVolumeGain() const {
+    if (backgroundMuted_.load(std::memory_order_acquire)) return 0.0;
+    return volumePercent_.load(std::memory_order_acquire) / 100.0;
 }
 
-bool AudioRenderThreadWasapi(AudioMode mode,
-                                    bool reinitializingEndpoint) {
+bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr)) {
         LogHr(L"CoInitializeEx(audio render)", hr);
         return false;
     }
 
-    const bool exclusive = mode == AudioMode::WasapiExclusive;
-    const bool followDefault = g_settings.audioOutputDeviceId.empty();
+    const bool exclusive = settings_.audioMode == AudioMode::WasapiExclusive;
+    const bool followDefault = settings_.audioOutputDeviceId.empty();
     uint64_t watchedDefaultGeneration =
-        g_defaultAudioEndpointGeneration.load(std::memory_order_acquire);
+        context_.defaultEndpointGeneration.load(std::memory_order_acquire);
     IMMDeviceEnumerator* en = nullptr;
     IMMDevice* dev = nullptr;
     IAudioClient* client = nullptr;
@@ -51,13 +50,13 @@ bool AudioRenderThreadWasapi(AudioMode mode,
 
         if (followDefault) {
             endpointNotification = new DefaultEndpointWatcher(
-                g_defaultAudioEndpointGeneration);
+                context_.defaultEndpointGeneration);
             hr = en->RegisterEndpointNotificationCallback(
                 endpointNotification);
             if (SUCCEEDED(hr)) {
                 notificationRegistered = true;
                 watchedDefaultGeneration =
-                    g_defaultAudioEndpointGeneration.load(
+                    context_.defaultEndpointGeneration.load(
                         std::memory_order_acquire);
             } else {
                 LogHr(L"RegisterEndpointNotificationCallback", hr);
@@ -67,18 +66,17 @@ bool AudioRenderThreadWasapi(AudioMode mode,
         }
 
         hr = GetConfiguredAudioEndpoint(
-            en, g_settings.audioOutputDeviceId, &dev);
+            en, settings_.audioOutputDeviceId, &dev);
         if (FAILED(hr)) { LogHr(L"GetConfiguredAudioEndpoint", hr); break; }
         std::wstring outputName = AudioEndpointFriendlyName(dev);
         if (outputName.empty()) {
-            outputName = g_settings.audioOutputDeviceId.empty()
+            outputName = settings_.audioOutputDeviceId.empty()
                 ? L"Windows 기본 장치" : L"선택한 출력 장치";
         }
         fwprintf(stderr, L"[audio] output endpoint: %s%s\n",
                  outputName.c_str(),
                  followDefault ? L" (following Windows default)" : L"");
-        SetActiveAudioOutputName(
-            outputName + (followDefault ? L" (기본 추적)" : L""));
+        SetActiveEndpointName(outputName);
 
         hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
                            reinterpret_cast<void**>(&client));
@@ -125,10 +123,10 @@ bool AudioRenderThreadWasapi(AudioMode mode,
                 support.supported = SUCCEEDED(hr);
             }
             if (support.supported) {
-                UINT32 requestedFrames = g_settings.wasapiSharedPeriodFrames;
+                UINT32 requestedFrames = settings_.wasapiSharedPeriodFrames;
                 if (requestedFrames == 0) {
                     requestedFrames = static_cast<UINT32>(
-                        g_settings.wasapiBufferMs * kSampleRate / 1000);
+                        settings_.wasapiBufferMs * kSampleRate / 1000);
                 }
                 selectedSharedPeriodFrames =
                     ClosestSupportedSharedPeriod(requestedFrames, support);
@@ -164,7 +162,7 @@ bool AudioRenderThreadWasapi(AudioMode mode,
                     break;
                 }
                 const REFERENCE_TIME hns =
-                    static_cast<REFERENCE_TIME>(g_settings.wasapiBufferMs) *
+                    static_cast<REFERENCE_TIME>(settings_.wasapiBufferMs) *
                     10'000;
                 hr = client->Initialize(
                     AUDCLNT_SHAREMODE_SHARED,
@@ -182,7 +180,7 @@ bool AudioRenderThreadWasapi(AudioMode mode,
             }
         } else {
             const REFERENCE_TIME hns =
-                static_cast<REFERENCE_TIME>(g_settings.wasapiBufferMs) * 10'000;
+                static_cast<REFERENCE_TIME>(settings_.wasapiBufferMs) * 10'000;
             hr = client->Initialize(
                 AUDCLNT_SHAREMODE_EXCLUSIVE,
                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
@@ -208,7 +206,7 @@ bool AudioRenderThreadWasapi(AudioMode mode,
         UINT32 bufferFrames = 0;
         hr = client->GetBufferSize(&bufferFrames);
         if (FAILED(hr)) { LogHr(L"GetBufferSize", hr); break; }
-        g_audioActualBufferFrames.store(bufferFrames,
+        context_.actualBufferFrames.store(bufferFrames,
                                         std::memory_order_release);
 
         fwprintf(stderr, L"[audio] WASAPI %s buffer: %u frames (%.2f ms)\n",
@@ -216,7 +214,7 @@ bool AudioRenderThreadWasapi(AudioMode mode,
                   1000.0 * bufferFrames / kSampleRate);
         if (exclusive || !usingAudioClient3) {
             fwprintf(stderr, L"[audio] requested WASAPI buffer: %d ms\n",
-                     g_settings.wasapiBufferMs);
+                     settings_.wasapiBufferMs);
         }
 
         BYTE* p = nullptr;
@@ -230,9 +228,9 @@ bool AudioRenderThreadWasapi(AudioMode mode,
             // Drop everything accumulated during that construction immediately
             // before Start, otherwise every switch permanently adds that setup
             // time to the live audio delay.
-            g_ring.Clear();
-            g_audioResamplerFrames.store(0, std::memory_order_release);
-            g_audioMinimumPreRenderFrames.store(UINT32_MAX,
+            context_.ring.Clear();
+            context_.resamplerFrames.store(0, std::memory_order_release);
+            context_.minimumPreRenderFrames.store(UINT32_MAX,
                                                 std::memory_order_release);
             fwprintf(stderr,
                      L"[audio] endpoint switch: discarded setup backlog "
@@ -245,24 +243,24 @@ bool AudioRenderThreadWasapi(AudioMode mode,
         fwprintf(stderr, L"[audio] WASAPI %s render running.\n",
                   exclusive ? L"exclusive" : L"shared");
         fwprintf(stderr, L"[audio] clock-drift correction: %s\n",
-                 g_settings.driftCorrection ==
+                 settings_.driftCorrection ==
                          DriftCorrectionMode::Resample
                      ? L"16-tap windowed-sinc resampling (+/-1000 ppm)"
                      : L"off (unaltered PCM samples)");
 
         std::vector<int16_t> temp(static_cast<size_t>(bufferFrames) * kChannels);
-        DriftResampler driftResampler(g_ring, g_audioResamplerFrames);
+        DriftResampler driftResampler(context_.ring, context_.resamplerFrames);
         double filteredQueuedFrames = -1.0;
         double correctionPpm = 0.0;
-        double currentVolumeGain = TargetAudioVolumeGain();
+        double currentVolumeGain = TargetVolumeGain();
         bool audioStarted = false;
         const UINT32 queueTargetFrames = static_cast<UINT32>(
-            g_settings.pcmQueueTargetMs * kSampleRate / 1000);
-        g_audioQueueTargetFrames.store(queueTargetFrames,
+            settings_.pcmQueueTargetMs * kSampleRate / 1000);
+        context_.queueTargetFrames.store(queueTargetFrames,
                                        std::memory_order_release);
-        while (g_running.load()) {
+        while (running_.load(std::memory_order_acquire)) {
             if (followDefault && notificationRegistered &&
-                g_defaultAudioEndpointGeneration.load(
+                context_.defaultEndpointGeneration.load(
                     std::memory_order_acquire) !=
                     watchedDefaultGeneration) {
                 restartForDefaultChange = true;
@@ -271,12 +269,14 @@ bool AudioRenderThreadWasapi(AudioMode mode,
                          L"reinitializing WASAPI only.\n");
                 break;
             }
-            const DWORD waitResult = WaitForSingleObject(eventHandle, 100);
+            const HANDLE waitHandles[] = {eventHandle, stopEvent_};
+            const DWORD waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+            if (waitResult == WAIT_OBJECT_0 + 1) break;
             if (waitResult != WAIT_OBJECT_0) continue;
 
             UINT32 padding = 0;
             if (FAILED(client->GetCurrentPadding(&padding))) continue;
-            g_audioWasapiPaddingFrames.store(padding,
+            context_.wasapiPaddingFrames.store(padding,
                                              std::memory_order_release);
 
             const UINT32 writable = bufferFrames > padding ? bufferFrames - padding : 0;
@@ -288,25 +288,26 @@ bool AudioRenderThreadWasapi(AudioMode mode,
 
             size_t got = 0;
             const size_t availableBeforeRender =
-                g_ring.AvailableFrames() + driftResampler.BufferedFrames();
-            if (audioStarted && AudioTrackingActive()) {
+                context_.ring.AvailableFrames() + driftResampler.BufferedFrames();
+            const bool tracking = GetTickCount64() >= context_.trackingStartMs.load(std::memory_order_acquire);
+            if (audioStarted && tracking) {
                 UINT32 observed = static_cast<UINT32>((std::min)(
                     availableBeforeRender,
                     static_cast<size_t>(UINT32_MAX)));
-                UINT32 previousMinimum = g_audioMinimumPreRenderFrames.load(
+                UINT32 previousMinimum = context_.minimumPreRenderFrames.load(
                     std::memory_order_relaxed);
                 while (observed < previousMinimum &&
-                       !g_audioMinimumPreRenderFrames.compare_exchange_weak(
+                       !context_.minimumPreRenderFrames.compare_exchange_weak(
                            previousMinimum, observed,
                            std::memory_order_release,
                            std::memory_order_relaxed)) {}
             }
-            if (g_settings.driftCorrection ==
+            if (settings_.driftCorrection ==
                 DriftCorrectionMode::Resample) {
                 const double targetFrames =
                     static_cast<double>(queueTargetFrames);
                 const double queuedFrames = static_cast<double>(
-                    g_audioRingFrames.load(std::memory_order_acquire) +
+                    context_.ringFrames.load(std::memory_order_acquire) +
                     static_cast<UINT32>((std::min)(
                         driftResampler.BufferedFrames(),
                         static_cast<size_t>(UINT32_MAX))));
@@ -327,23 +328,23 @@ bool AudioRenderThreadWasapi(AudioMode mode,
                 if (audioStarted) {
                     got = driftResampler.Render(temp.data(), writable, ratio);
                 }
-                g_audioResamplePpm.store(
+                context_.resamplePpm.store(
                     static_cast<int>(std::lround(correctionPpm)),
                     std::memory_order_release);
-                g_audioResampledOutputFrames.fetch_add(
+                context_.resampledOutputFrames.fetch_add(
                     got, std::memory_order_relaxed);
             } else {
                 if (!audioStarted &&
-                    g_ring.AvailableFrames() >= queueTargetFrames) {
+                    context_.ring.AvailableFrames() >= queueTargetFrames) {
                     audioStarted = true;
                 }
                 if (audioStarted) {
-                    got = g_ring.Pop(temp.data(), writable);
+                    got = context_.ring.Pop(temp.data(), writable);
                 }
-                g_audioResamplePpm.store(0, std::memory_order_release);
-                g_audioResamplerFrames.store(0, std::memory_order_release);
+                context_.resamplePpm.store(0, std::memory_order_release);
+                context_.resamplerFrames.store(0, std::memory_order_release);
             }
-            const double targetVolumeGain = TargetAudioVolumeGain();
+            const double targetVolumeGain = TargetVolumeGain();
             if (got && (currentVolumeGain != 1.0 ||
                         targetVolumeGain != 1.0)) {
                 const double gainStep =
@@ -369,27 +370,27 @@ bool AudioRenderThreadWasapi(AudioMode mode,
             if (got < writable) {
                 memset(out + got * wf.nBlockAlign, 0,
                        (writable - static_cast<UINT32>(got)) * wf.nBlockAlign);
-                if (audioStarted && AudioTrackingActive()) {
-                    g_underruns++;
-                    g_audioUnderrunFrames.fetch_add(
+                if (audioStarted && tracking) {
+                    context_.underruns.fetch_add(1, std::memory_order_relaxed);
+                    context_.underrunFrames.fetch_add(
                         writable - static_cast<UINT32>(got),
                         std::memory_order_relaxed);
-                    g_audioLastUnderrunMs.store(
+                    context_.lastUnderrunMs.store(
                         GetTickCount64(), std::memory_order_release);
-                    if (g_settings.driftCorrection ==
+                    if (settings_.driftCorrection ==
                             DriftCorrectionMode::Resample &&
                         availableBeforeRender >= writable) {
                         // PCM existed for this render request, but the sinc
                         // filter could not produce every output frame (usually
                         // insufficient look-ahead at the lowest queue target).
-                        g_audioResamplerUnderruns.fetch_add(
+                        context_.resamplerUnderruns.fetch_add(
                             1, std::memory_order_relaxed);
                     } else {
                         const uint64_t callbackMs =
-                            g_audioLastCaptureCallbackMs.load(
+                            context_.lastCaptureCallbackMs.load(
                                 std::memory_order_acquire);
                         const UINT32 packetFrames =
-                            g_audioCapturePacketFrames.load(
+                            context_.capturePacketFrames.load(
                                 std::memory_order_acquire);
                         const uint64_t lateThresholdMs = packetFrames
                             ? 5 + (1000ull * packetFrames / kSampleRate)
@@ -397,7 +398,7 @@ bool AudioRenderThreadWasapi(AudioMode mode,
                         const uint64_t nowMs = GetTickCount64();
                         if (callbackMs &&
                             nowMs > callbackMs + lateThresholdMs) {
-                            g_audioLatePacketUnderruns.fetch_add(
+                            context_.latePacketUnderruns.fetch_add(
                                 1, std::memory_order_relaxed);
                         }
                     }
@@ -422,21 +423,45 @@ bool AudioRenderThreadWasapi(AudioMode mode,
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
     CoUninitialize();
     if (followDefault && notificationRegistered &&
-        g_defaultAudioEndpointGeneration.load(std::memory_order_acquire) !=
+        context_.defaultEndpointGeneration.load(std::memory_order_acquire) !=
             watchedDefaultGeneration) {
         restartForDefaultChange = true;
     }
     return restartForDefaultChange;
 }
 
-void AudioRenderThread() {
+void WasapiRenderer::ThreadMain() {
     bool reinitializingEndpoint = false;
-    while (g_running.load(std::memory_order_acquire)) {
-        const bool restart = AudioRenderThreadWasapi(
-            g_settings.audioMode, reinitializingEndpoint);
-        if (!restart || !g_running.load(std::memory_order_acquire)) break;
+    while (running_.load(std::memory_order_acquire)) {
+        const bool restart = RunWasapi(reinitializingEndpoint);
+        if (!restart || !running_.load(std::memory_order_acquire)) break;
         reinitializingEndpoint = true;
     }
 }
 
+WasapiRenderer::WasapiRenderer(AudioRuntimeContext context) : context_(context) {}
+WasapiRenderer::~WasapiRenderer() { Stop(); }
 
+bool WasapiRenderer::Start(const AppSettings& settings) {
+    if (running_.exchange(true, std::memory_order_acq_rel)) return false;
+    settings_ = settings;
+    volumePercent_.store(settings.volumePercent, std::memory_order_release);
+    backgroundMuted_.store(false, std::memory_order_release);
+    stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!stopEvent_) { running_.store(false, std::memory_order_release); return false; }
+    thread_ = std::thread(&WasapiRenderer::ThreadMain, this);
+    return true;
+}
+
+void WasapiRenderer::Stop() {
+    if (!running_.exchange(false, std::memory_order_acq_rel) && !thread_.joinable()) return;
+    if (stopEvent_) SetEvent(stopEvent_);
+    if (thread_.joinable()) thread_.join();
+    if (stopEvent_) { CloseHandle(stopEvent_); stopEvent_ = nullptr; }
+}
+
+void WasapiRenderer::SetVolume(int percent) { volumePercent_.store(percent, std::memory_order_release); }
+void WasapiRenderer::SetBackgroundMuted(bool muted) { backgroundMuted_.store(muted, std::memory_order_release); }
+void WasapiRenderer::SetInitialEndpointName(std::wstring name) { SetActiveEndpointName(std::move(name)); }
+std::wstring WasapiRenderer::ActiveEndpointName() const { std::lock_guard<std::mutex> lock(endpointNameMutex_); return activeEndpointName_; }
+void WasapiRenderer::SetActiveEndpointName(std::wstring name) { std::lock_guard<std::mutex> lock(endpointNameMutex_); activeEndpointName_ = std::move(name); }

@@ -181,16 +181,17 @@ std::vector<AudioEndpointInfo> EnumerateAudioEndpoints() {
 }
 
 std::wstring ConfiguredAudioEndpointName(
-    const std::wstring& endpointId) {
+    const std::wstring& endpointId, const wchar_t* missingName,
+    const wchar_t* defaultSuffix, const wchar_t* defaultName) {
     const auto endpoints = EnumerateAudioEndpoints();
     if (!endpointId.empty()) {
         for (const auto& endpoint : endpoints) {
             if (endpoint.id == endpointId) return endpoint.name;
         }
-        return L"선택 장치 없음";
+        return missingName;
     }
     for (const auto& endpoint : endpoints) {
-        if (endpoint.isDefault) return endpoint.name + L" (기본)";
+        if (endpoint.isDefault) return endpoint.name + defaultSuffix;
     }
-    return L"Windows 기본 장치";
+    return defaultName;
 }

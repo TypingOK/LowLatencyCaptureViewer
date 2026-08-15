@@ -26,4 +26,7 @@ HRESULT GetConfiguredAudioEndpoint(IMMDeviceEnumerator* enumerator,
                                    IMMDevice** device);
 std::wstring AudioEndpointFriendlyName(IMMDevice* device);
 std::vector<AudioEndpointInfo> EnumerateAudioEndpoints();
-std::wstring ConfiguredAudioEndpointName(const std::wstring& endpointId);
+std::wstring ConfiguredAudioEndpointName(const std::wstring& endpointId,
+                                         const wchar_t* missingName,
+                                         const wchar_t* defaultSuffix,
+                                         const wchar_t* defaultName);

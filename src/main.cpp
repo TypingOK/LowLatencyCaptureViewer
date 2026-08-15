@@ -268,6 +268,7 @@ static std::atomic<int> g_activePixelFormat{
     static_cast<int>(VideoPixelFormat::Nv12)};
 std::atomic<uint64_t> g_defaultAudioEndpointGeneration{0};
 static std::mutex g_activeAudioOutputMutex;
+static WasapiRenderer* g_activeWasapiRenderer = nullptr;
 
 // -----------------------------------------------------------------------------
 // Helpers
@@ -345,6 +346,7 @@ void SetActiveAudioOutputName(const std::wstring& name) {
 }
 
 static std::wstring ActiveAudioOutputName() {
+    if (g_activeWasapiRenderer) return g_activeWasapiRenderer->ActiveEndpointName();
     std::lock_guard<std::mutex> lock(g_activeAudioOutputMutex);
     return g_activeAudioOutputName;
 }
@@ -5029,6 +5031,7 @@ static bool AdjustVolumeFromWheel(HWND root, WPARAM wParam, LPARAM lParam) {
         ? kMaximumVolumePercent : 100;
     const int adjusted = std::clamp(current + steps * 5, 0, maximum);
     g_volumePercent.store(adjusted, std::memory_order_release);
+    if (g_activeWasapiRenderer) g_activeWasapiRenderer->SetVolume(adjusted);
     g_settings.volumePercent = adjusted;
     g_volumeHudUntilMs.store(GetTickCount64() + 1200,
                              std::memory_order_release);
@@ -5040,6 +5043,7 @@ static void UpdateBackgroundAudioMute(bool appActive) {
     const bool mute = g_settings.muteWhenBackground && !appActive;
     const bool previous = g_backgroundAudioMuted.exchange(
         mute, std::memory_order_acq_rel);
+    if (g_activeWasapiRenderer) g_activeWasapiRenderer->SetBackgroundMuted(mute);
     if (previous == mute) return;
     fwprintf(stderr, L"[audio] background auto-mute: %s\n",
              mute ? L"on" : L"off");
@@ -5249,6 +5253,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
     InitCommonControlsEx(&commonControls);
 
     g_settings = LoadSettings();
+    WasapiRenderer wasapiRenderer({
+        g_ring, g_audioActualBufferFrames, g_audioWasapiPaddingFrames,
+        g_audioCapturePacketFrames, g_audioRingFrames, g_audioResamplerFrames,
+        g_audioMinimumPreRenderFrames, g_audioQueueTargetFrames,
+        g_audioResamplePpm, g_audioResampledOutputFrames,
+        g_audioUnderrunFrames, g_audioLastUnderrunMs,
+        g_audioLastCaptureCallbackMs, g_audioLatePacketUnderruns,
+        g_audioResamplerUnderruns, g_defaultAudioEndpointGeneration,
+        g_underruns, g_audioTrackingStartMs});
+    g_activeWasapiRenderer = &wasapiRenderer;
     g_volumePercent.store(g_settings.volumePercent, std::memory_order_release);
     const bool smokeTest = commandLine &&
         wcsstr(commandLine, L"--smoke-test") != nullptr;
@@ -5300,8 +5314,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
         _wfreopen_s(&f, L"CONOUT$", L"w", stderr);
     }
     if (!smokeTest) OpenSavedLog(g_settings.saveLog);
-    SetActiveAudioOutputName(ConfiguredAudioEndpointName(
-        g_settings.audioOutputDeviceId));
+    const std::wstring initialAudioEndpointName = ConfiguredAudioEndpointName(
+        g_settings.audioOutputDeviceId, UI_TEXT(L"선택 장치 없음"),
+        UI_TEXT(L" (기본)"), UI_TEXT(L"Windows 기본 장치"));
+    SetActiveAudioOutputName(initialAudioEndpointName);
+    wasapiRenderer.SetInitialEndpointName(initialAudioEndpointName);
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc;
@@ -5414,7 +5431,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
 
     // One DirectShow graph owns one selected capture-filter instance and both
     // its video and audio branches. WASAPI remains an independent consumer.
-    std::thread renderThread(AudioRenderThread);
+    wasapiRenderer.Start(g_settings);
     std::thread unifiedCaptureThread([hwnd, smokeTest]() {
         if (!UnifiedCaptureRenderLoop(g_videoHost) && g_running.load()) {
             fwprintf(stderr, L"[capture] single capture graph stopped.\n");
@@ -5513,7 +5530,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
 
     g_running.store(false);
 
-    if (renderThread.joinable()) renderThread.join();
+    wasapiRenderer.Stop();
+    g_activeWasapiRenderer = nullptr;
     if (unifiedCaptureThread.joinable()) unifiedCaptureThread.join();
     if (smokeTestStopper.joinable()) smokeTestStopper.join();
     if (smokeTest) {
