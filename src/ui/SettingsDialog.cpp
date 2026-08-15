@@ -163,14 +163,6 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     SetWindowPos(state->audioOnlyHelpButton,nullptr,modeRow.help.left,modeRow.help.top,modeRow.help.right-modeRow.help.left,modeRow.help.bottom-modeRow.help.top,SWP_NOZORDER|SWP_NOACTIVATE);
     PlaceSettingsControl(state->versionWatermark, 24, 596, 260, 20, dpi);
 
-    const bool pixelPerfect = state->pixelCheck &&
-        SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool relativeSize = state->relativeSizeCheck &&
-        SendMessageW(state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool showRelativeWarning = pixelPerfect && relativeSize;
-    const int borderlessY = showRelativeWarning ? 448 : 412;
-    const int snapY = borderlessY + 34;
-
     PlaceSettingsControl(state->presentationLabel, 505, 24, 95, 24, dpi);
     PlaceSettingsControl(state->presentationHelp, 604, 20, 24, 24, dpi);
     PlaceSettingsControl(state->presentationCombo, 630, 20, 295, 120, dpi);
@@ -192,12 +184,18 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->scalingLabel, 505, 344, 120, 24, dpi);
     PlaceSettingsControl(state->scalingCombo, 630, 340, 295, 120, dpi);
     PlaceSettingsControl(state->relativeSizeCheck, 505, 378, 420, 28, dpi);
-    PlaceSettingsControl(state->relativeSizeWarning, 525, 406, 400, 36, dpi);
+    const auto windowBehavior = CalculateSettingsWindowBehaviorLayout(dpi);
+    const auto moveRect = [](HWND control, const RECT& rect) {
+        SetWindowPos(control, nullptr, rect.left, rect.top,
+                     rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    moveRect(state->relativeSizeWarning, windowBehavior.relativeWarning);
     // Window behavior stays together; diagnostics are a separate group below.
-    PlaceSettingsControl(state->borderlessCheck, 505, borderlessY, 420, 28, dpi);
-    PlaceSettingsControl(state->windowSnapCheck, 505, snapY, 420, 28, dpi);
-    PlaceSettingsControl(state->saveLogCheck, 505, 524, 420, 28, dpi);
-    PlaceSettingsControl(state->showConsoleCheck, 505, 558, 420, 28, dpi);
+    moveRect(state->borderlessCheck, windowBehavior.borderless);
+    moveRect(state->windowSnapCheck, windowBehavior.snap);
+    moveRect(state->saveLogCheck, windowBehavior.saveLog);
+    moveRect(state->showConsoleCheck, windowBehavior.showConsole);
     SetWindowPos(state->startButton,nullptr,modeRow.start.left,modeRow.start.top,modeRow.start.right-modeRow.start.left,modeRow.start.bottom-modeRow.start.top,SWP_NOZORDER|SWP_NOACTIVATE);
     SetWindowPos(state->cancelButton,nullptr,modeRow.cancel.left,modeRow.cancel.top,modeRow.cancel.right-modeRow.cancel.left,modeRow.cancel.bottom-modeRow.cancel.top,SWP_NOZORDER|SWP_NOACTIVATE);
 }

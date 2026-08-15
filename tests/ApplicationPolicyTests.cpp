@@ -78,5 +78,13 @@ int wmain() {
   for(UINT dpi:{96u,144u}){const auto row=CalculateSettingsModeRowLayout(dpi);Require(row.combo.right<=row.help.left);Require(row.help.right<=row.start.left);Require(row.start.right<=row.cancel.left);Require(row.cancel.right<=MulDiv(950,dpi,96));Require(row.help.bottom<=row.start.top);}
   Require(SettingsModeHelpVisible(RunMode::VideoAndAudio));
   Require(SettingsModeHelpVisible(RunMode::AudioOnly));
+  for (UINT dpi : {96u, 144u}) {
+    const auto layout = CalculateSettingsWindowBehaviorLayout(dpi);
+    Require(layout.relativeWarning.bottom <= layout.borderless.top);
+    Require(layout.borderless.bottom <= layout.snap.top);
+    Require(layout.snap.bottom <= layout.saveLog.top);
+    Require(layout.saveLog.bottom <= layout.showConsole.top);
+    Require(layout.showConsole.bottom <= MulDiv(590, dpi, 96));
+  }
   return 0;
 }

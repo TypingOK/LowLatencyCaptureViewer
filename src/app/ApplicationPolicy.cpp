@@ -38,3 +38,11 @@ void RestoreVideoSettingsForAudioOnly(AppSettings &target,
 std::wstring_view AudioMixerSmokeAbsenceMarkers() noexcept{return L"capture-graph=not-created\nvideo-pin=not-created\nmedia-foundation-decoder=not-created\nd3d11=not-created\nswapchain=not-created\nvideo-processor-blt=not-called\npresent=not-called\n";}
 SettingsModeRowLayout CalculateSettingsModeRowLayout(UINT dpi) noexcept{auto s=[dpi](int v){return MulDiv(v,dpi?dpi:96,96);};return{{s(105),s(536),s(290),s(560)},{s(300),s(536),s(324),s(560)},{s(745),s(590),s(825),s(620)},{s(835),s(590),s(915),s(620)}};}
 bool SettingsModeHelpVisible(RunMode) noexcept{return true;}
+SettingsWindowBehaviorLayout CalculateSettingsWindowBehaviorLayout(UINT dpi) noexcept {
+  const auto s = [dpi](int value) { return MulDiv(value, dpi ? dpi : 96, 96); };
+  return {{s(525), s(406), s(925), s(442)},
+          {s(505), s(448), s(925), s(476)},
+          {s(505), s(482), s(925), s(510)},
+          {s(505), s(524), s(925), s(552)},
+          {s(505), s(558), s(925), s(586)}};
+}
