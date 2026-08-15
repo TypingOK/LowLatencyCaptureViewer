@@ -185,8 +185,7 @@ if (BUILD_TESTING)
     endif()
     add_test(NAME CaptureModePolicyTests COMMAND CaptureModePolicyTests)
 
-    add_executable(AudioOnlyCaptureLinkTests
-        tests/AudioOnlyCaptureLinkTests.cpp
+    set(AUDIO_ONLY_CAPTURE_LINK_SOURCES
         src/capture/AudioOnlyCaptureGraph.cpp
         src/capture/PcmAudioBranch.cpp
         src/capture/CaptureGraph.cpp
@@ -198,6 +197,17 @@ if (BUILD_TESTING)
         src/audio/SpectrumAnalyzer.cpp
         src/diagnostics/Logger.cpp
         src/config/AppPaths.cpp)
+    foreach(forbidden_source IN ITEMS
+            src/capture/VideoCaptureCallback.cpp
+            src/video/CompressedDecoder.cpp
+            src/video/D3D11Renderer.cpp)
+        if(forbidden_source IN_LIST AUDIO_ONLY_CAPTURE_LINK_SOURCES)
+            message(FATAL_ERROR "Audio-only boundary contains forbidden source: ${forbidden_source}")
+        endif()
+    endforeach()
+    add_executable(AudioOnlyCaptureLinkTests
+        tests/AudioOnlyCaptureLinkTests.cpp
+        ${AUDIO_ONLY_CAPTURE_LINK_SOURCES})
     target_include_directories(AudioOnlyCaptureLinkTests PRIVATE src)
     set_target_properties(AudioOnlyCaptureLinkTests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_compile_definitions(AudioOnlyCaptureLinkTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN WINVER=0x0A00 _WIN32_WINNT=0x0A00)

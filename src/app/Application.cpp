@@ -146,6 +146,18 @@ int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
         ShowAudioOnlyHelp(instance,nullptr,kHelpVersion,r.capture.settings.audioOnlyHelpVersionSeen);
     if(!r.audioOnlyStopEvent.Ensure()){CloseSavedLog();return 1;}
     r.audioOnlyStopEvent.Reset();r.capture.running.store(true,std::memory_order_release);
+    const auto pcmProbe=ProbeExactCapturePcm(r.capture.settings.captureDeviceId,
+                                             r.capture.settings.captureAudioDeviceId);
+    if(!pcmProbe.available){
+        std::wstring message=L"오디오 입력을 시작할 수 없습니다.\n\n장치: ";
+        message+=pcmProbe.deviceName.empty()?L"선택 장치":pcmProbe.deviceName;
+        message+=L"\n필수 형식: 48 kHz / 16-bit / stereo PCM\n\n설정으로 돌아갑니다.";
+        MessageBoxW(nullptr,message.c_str(),L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);
+        CloseSavedLog();RelaunchWithSettings();return 1;
+    }
+    AssignAudioOnlyCaptureNames(!r.capture.settings.captureAudioDeviceId.empty(),
+        pcmProbe.deviceName,r.capture.activeCaptureDeviceName,
+        r.capture.activeCaptureAudioDeviceName);
     AudioMixerRuntime mixer{r.capture.settings,r.audioMixControls,r.spectrumTap,r.audioMeters,r.audioLatencyStats,r.capture.running,r.restartToSettings,
         r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.audioRingFrames,r.audioResamplerFrames,r.audioWasapiPaddingFrames,r.audioActualBufferFrames,
         r.audioResamplePpm,r.underruns,r.audioOverrunFrames,r.audioLatePacketUnderruns,r.audioClippedFrames,r.capture.activeCaptureAudioDeviceName,renderer.ActiveEndpointName()};
@@ -153,16 +165,18 @@ int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
     if(!renderer.Start(r.capture.settings)){MessageBoxW(window,L"WASAPI 오디오 출력을 시작하지 못했습니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);DestroyAudioMixerWindow(window);CloseSavedLog();return 1;}
     const uint64_t now=GetTickCount64();r.capture.audioTrackingStartMs.store(now+kAudioTrackingWarmupMs,std::memory_order_release);
     AudioOnlyCaptureRuntime capture{r.capture.settings,r.capture.ring,{r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.capture.audioCaptureIntervalTotalUs,r.capture.audioCaptureCallbacks,r.capture.audioCaptureFrames,r.capture.audioMonitorStartMs,r.capture.audioLastCaptureCallbackMs},r.capture.audioTrackingStartMs,r.spectrumTap,r.audioOnlyStopEvent.get(),r.capture.activeCaptureDeviceName,r.capture.activeCaptureAudioDeviceName,r.capture.audioCaptureAllocatorFrames,r.capture.audioCaptureAllocatorBuffers};
-    std::thread captureThread([&]{if(!RunAudioOnlyCapture(capture)){fwprintf(stderr,L"[audio-only] capture initialization failed; exact 48 kHz / 16-bit / stereo PCM is required.\n");r.restartToSettings.store(true,std::memory_order_release);PostMessageW(window,WM_CLOSE,0,0);}});
+    std::thread captureThread([&]{if(!RunAudioOnlyCapture(capture)){fwprintf(stderr,L"[audio-only] capture initialization failed; exact 48 kHz / 16-bit / stereo PCM is required.\n");MessageBoxW(window,L"오디오 캡처를 시작하지 못했습니다.\n\n48 kHz / 16-bit / stereo PCM 입력과 장치 연결 상태를 확인하세요.\n설정으로 돌아갑니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);r.restartToSettings.store(true,std::memory_order_release);PostMessageW(window,WM_CLOSE,0,0);}});
     uint64_t lastSummary=UINT64_MAX;MSG msg{};
     while(r.capture.running.load(std::memory_order_acquire)&&IsWindow(window)){
         const DWORD wait=MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT);
         if(wait==WAIT_OBJECT_0)while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){r.capture.running.store(false);break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
         const uint64_t tick=GetTickCount64();if(r.capture.settings.saveLog&&ShouldWriteAudioSummary(tick,lastSummary)){WriteAudioOnlySummary(r,renderer,L"periodic");lastSummary=tick;}
     }
-    r.audioOnlyStopEvent.Signal();
-    if(captureThread.joinable())captureThread.join();
-    renderer.Stop();
+    struct ShutdownContext { ApplicationRuntime& runtime; std::thread& capture; WasapiRenderer& wasapi; } shutdown{r,captureThread,renderer};
+    StopAudioOnlyWorkers({&shutdown,
+        [](void* value){static_cast<ShutdownContext*>(value)->runtime.audioOnlyStopEvent.Signal();},
+        [](void* value){auto& thread=static_cast<ShutdownContext*>(value)->capture;if(thread.joinable())thread.join();},
+        [](void* value){static_cast<ShutdownContext*>(value)->wasapi.Stop();}});
     if(r.capture.settings.saveLog)WriteAudioOnlySummary(r,renderer,L"final");
     DestroyAudioMixerWindow(window);SaveSettings(r.capture.settings);
     const bool reopen=r.restartToSettings.exchange(false,std::memory_order_acq_rel);CloseSavedLog();if(reopen)RelaunchWithSettings();return 0;

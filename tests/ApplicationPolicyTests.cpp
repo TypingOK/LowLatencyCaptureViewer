@@ -12,9 +12,68 @@ int wmain() {
   Require(ShouldWriteAudioSummary(0, UINT64_MAX));
   Require(!ShouldWriteAudioSummary(9999, 0));
   Require(ShouldWriteAudioSummary(10000, 0));
-  Require(AudioOnlyShutdownStepAfter(AudioOnlyShutdownStep::SignalCapture) ==
-          AudioOnlyShutdownStep::JoinCapture);
-  Require(AudioOnlyShutdownStepAfter(AudioOnlyShutdownStep::JoinCapture) ==
-          AudioOnlyShutdownStep::StopWasapi);
+  struct ShutdownTrace {
+    int steps[3]{};
+    int count = 0;
+  } trace;
+  StopAudioOnlyWorkers({&trace,
+                        [](void *p) {
+                          auto &t = *static_cast<ShutdownTrace *>(p);
+                          t.steps[t.count++] = 1;
+                        },
+                        [](void *p) {
+                          auto &t = *static_cast<ShutdownTrace *>(p);
+                          t.steps[t.count++] = 2;
+                        },
+                        [](void *p) {
+                          auto &t = *static_cast<ShutdownTrace *>(p);
+                          t.steps[t.count++] = 3;
+                        }});
+  Require(trace.count == 3 && trace.steps[0] == 1 && trace.steps[1] == 2 &&
+          trace.steps[2] == 3);
+  AppSettings saved{};
+  saved.videoPreset = VideoPreset::R3840x2160;
+  saved.pixelFormat = VideoPixelFormat::Mjpeg;
+  saved.videoFrameRate = 30;
+  saved.presentationMode = PresentationMode::VSync;
+  saved.scalingMode = ScalingMode::Sharp;
+  saved.pixelPerfect = false;
+  saved.relativeWindowSize = true;
+  saved.relativeWindowScalePpm = 777777;
+  saved.borderlessWindow = true;
+  saved.windowSnap = false;
+  saved.hasWindowPosition = true;
+  saved.windowX = -20;
+  saved.windowY = 30;
+  saved.monitorDevice = L"display";
+  AppSettings edited = saved;
+  edited.videoPreset = VideoPreset::R1920x1080;
+  edited.pixelFormat = VideoPixelFormat::Nv12;
+  edited.videoFrameRate = 60;
+  edited.presentationMode = PresentationMode::AllowTearing;
+  edited.scalingMode = ScalingMode::Smooth;
+  edited.pixelPerfect = true;
+  edited.relativeWindowSize = false;
+  edited.relativeWindowScalePpm = 1;
+  edited.borderlessWindow = false;
+  edited.windowSnap = true;
+  edited.hasWindowPosition = false;
+  edited.windowX = 0;
+  edited.windowY = 0;
+  edited.monitorDevice.clear();
+  RestoreVideoSettingsForAudioOnly(edited, saved);
+  Require(edited.videoPreset == saved.videoPreset &&
+          edited.pixelFormat == saved.pixelFormat &&
+          edited.videoFrameRate == saved.videoFrameRate);
+  Require(edited.presentationMode == saved.presentationMode &&
+          edited.scalingMode == saved.scalingMode &&
+          edited.pixelPerfect == saved.pixelPerfect);
+  Require(edited.relativeWindowSize == saved.relativeWindowSize &&
+          edited.relativeWindowScalePpm == saved.relativeWindowScalePpm &&
+          edited.borderlessWindow == saved.borderlessWindow &&
+          edited.windowSnap == saved.windowSnap);
+  Require(edited.hasWindowPosition == saved.hasWindowPosition &&
+          edited.windowX == saved.windowX && edited.windowY == saved.windowY &&
+          edited.monitorDevice == saved.monitorDevice);
   return 0;
 }

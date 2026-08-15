@@ -12,6 +12,11 @@ template <class T> void Release(T *&value) {
     value = nullptr;
   }
 }
+HRESULT FindEffectiveAudioPin(IBaseFilter *source, IPin **pin) {
+  HRESULT hr = FindOutputPinByName(source, kAudioPinName, pin);
+  return FAILED(hr) ? FindOutputPinByMajorType(source, MEDIATYPE_Audio, pin)
+                    : hr;
+}
 } // namespace
 
 ExactPcmProbeResult
@@ -32,7 +37,7 @@ ProbeExactCapturePcm(const std::wstring &captureDeviceId,
   else
     hr = FindCaptureFilter(captureDeviceId, &source, &result.deviceName);
   if (SUCCEEDED(hr))
-    hr = FindOutputPinByMajorType(source, MEDIATYPE_Audio, &pin);
+    hr = FindEffectiveAudioPin(source, &pin);
   if (SUCCEEDED(hr)) {
     IEnumMediaTypes *types = nullptr;
     hr = pin->EnumMediaTypes(&types);
@@ -81,24 +86,13 @@ bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime &runtime) {
   do {
     HRESULT hr = E_FAIL;
     if (!runtime.settings.captureAudioDeviceId.empty()) {
-      std::wstring sourceName;
       hr = FindCaptureAudioFilter(runtime.settings.captureAudioDeviceId, L"",
-                                  &source, &sourceName);
-      if (SUCCEEDED(hr))
-        AssignAudioOnlyCaptureNames(true, sourceName,
-                                    runtime.activeCaptureDeviceName,
-                                    runtime.activeCaptureAudioDeviceName);
+                                  &source, nullptr);
     } else {
-      std::wstring sourceName;
-      hr = FindCaptureFilter(runtime.settings.captureDeviceId, &source,
-                             &sourceName);
+      hr =
+          FindCaptureFilter(runtime.settings.captureDeviceId, &source, nullptr);
       if (SUCCEEDED(hr)) {
-        AssignAudioOnlyCaptureNames(false, sourceName,
-                                    runtime.activeCaptureDeviceName,
-                                    runtime.activeCaptureAudioDeviceName);
-        hr = FindOutputPinByName(source, kAudioPinName, &audioPin);
-        if (FAILED(hr))
-          hr = FindOutputPinByMajorType(source, MEDIATYPE_Audio, &audioPin);
+        hr = FindEffectiveAudioPin(source, &audioPin);
       }
     }
     if (FAILED(hr) || FAILED(hr = graph.Create()) ||

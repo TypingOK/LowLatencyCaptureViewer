@@ -9,20 +9,29 @@ bool RequiresVideoHost(RunMode mode) noexcept {
 bool ShouldWriteAudioSummary(uint64_t nowMs, uint64_t lastMs) noexcept {
   return lastMs == UINT64_MAX || nowMs - lastMs >= 10000;
 }
-AudioOnlyShutdownStep
-AudioOnlyShutdownStepAfter(AudioOnlyShutdownStep s) noexcept {
-  switch (s) {
-  case AudioOnlyShutdownStep::SignalCapture:
-    return AudioOnlyShutdownStep::JoinCapture;
-  case AudioOnlyShutdownStep::JoinCapture:
-    return AudioOnlyShutdownStep::StopWasapi;
-  case AudioOnlyShutdownStep::StopWasapi:
-    return AudioOnlyShutdownStep::DestroyMixer;
-  case AudioOnlyShutdownStep::DestroyMixer:
-    return AudioOnlyShutdownStep::CloseLog;
-  case AudioOnlyShutdownStep::CloseLog:
-    return AudioOnlyShutdownStep::Complete;
-  default:
-    return AudioOnlyShutdownStep::Complete;
-  }
+void StopAudioOnlyWorkers(const AudioOnlyWorkerShutdown &s) noexcept {
+  if (s.signalCapture)
+    s.signalCapture(s.context);
+  if (s.joinCapture)
+    s.joinCapture(s.context);
+  if (s.stopWasapi)
+    s.stopWasapi(s.context);
+}
+
+void RestoreVideoSettingsForAudioOnly(AppSettings &target,
+                                      const AppSettings &saved) {
+  target.videoPreset = saved.videoPreset;
+  target.pixelFormat = saved.pixelFormat;
+  target.videoFrameRate = saved.videoFrameRate;
+  target.presentationMode = saved.presentationMode;
+  target.scalingMode = saved.scalingMode;
+  target.pixelPerfect = saved.pixelPerfect;
+  target.relativeWindowSize = saved.relativeWindowSize;
+  target.relativeWindowScalePpm = saved.relativeWindowScalePpm;
+  target.borderlessWindow = saved.borderlessWindow;
+  target.windowSnap = saved.windowSnap;
+  target.hasWindowPosition = saved.hasWindowPosition;
+  target.windowX = saved.windowX;
+  target.windowY = saved.windowY;
+  target.monitorDevice = saved.monitorDevice;
 }

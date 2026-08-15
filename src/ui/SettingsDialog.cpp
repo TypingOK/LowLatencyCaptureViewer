@@ -1,6 +1,7 @@
 #include "ui/SettingsDialog.h"
 #include "ui/SettingsDialogState.h"
 #include "app/AppTypes.h"
+#include "app/ApplicationPolicy.h"
 #include "audio/AudioEndpointEnumerator.h"
 #include "capture/DeviceEnumerator.h"
 #include "capture/AudioOnlyCaptureGraph.h"
@@ -892,6 +893,7 @@ static void FinishSettingsDialog(HWND hwnd, SettingsDialogState* state, bool acc
     if (!state) return;
 
     if (accepted) {
+        const AppSettings settingsBeforeEdit = ActiveSettings();
         ActiveSettings().runMode = AudioOnlySelected(state)
             ? RunMode::AudioOnly : RunMode::VideoAndAudio;
         const VideoPreset previousVideoPreset = ActiveSettings().videoPreset;
@@ -1017,6 +1019,10 @@ static void FinishSettingsDialog(HWND hwnd, SettingsDialogState* state, bool acc
             state->borderlessCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
         ActiveSettings().windowSnap = SendMessageW(
             state->windowSnapCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (ActiveSettings().runMode == RunMode::AudioOnly) {
+            RestoreVideoSettingsForAudioOnly(ActiveSettings(),
+                                             settingsBeforeEdit);
+        }
         SaveSettings(ActiveSettings());
     }
 
