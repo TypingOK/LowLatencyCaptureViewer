@@ -5,6 +5,7 @@
 
 class AudioLatencyStats;
 class AudioMixControls;
+struct AudioMeterState;
 
 struct AudioRuntimeContext {
     PcmRingBuffer& ring;
@@ -29,4 +30,5 @@ struct AudioRuntimeContext {
     AudioLatencyStats& latencyStats;
     AudioMixControls& mixControls;
     std::atomic<uint64_t>& clippedFrames;
+    AudioMeterState& meters;
 };

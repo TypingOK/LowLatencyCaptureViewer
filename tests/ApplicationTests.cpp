@@ -27,6 +27,15 @@ void TestNullCommandLineUsesNormalLaunch() {
     REQUIRE(!options.longSmokeTest);
     REQUIRE(!options.overlaySmokeTest);
     REQUIRE(!options.forceSettings);
+    REQUIRE(!options.audioMixerSmokeTest);
+}
+
+void TestAudioMixerSmokeModeIsIndependentFromVideoSmokeModes() {
+    const LaunchOptions options = ParseLaunchOptions(L"--audio-mixer-smoke-test");
+    REQUIRE(options.audioMixerSmokeTest);
+    REQUIRE(!options.smokeTest);
+    REQUIRE(!options.longSmokeTest);
+    REQUIRE(!options.overlaySmokeTest);
 }
 
 void TestSmokeVariantsPreserveSubstringCompatibility() {
@@ -53,6 +62,7 @@ int wmain() {
     TestSmokeTestSkipsStartupSettings();
     TestForceSettingsOverridesSkipPreference();
     TestNullCommandLineUsesNormalLaunch();
+    TestAudioMixerSmokeModeIsIndependentFromVideoSmokeModes();
     TestSmokeVariantsPreserveSubstringCompatibility();
     TestStartupSettingsTruthTable();
     return 0;

@@ -9,7 +9,8 @@ LaunchOptions ParseLaunchOptions(PCWSTR commandLine) {
     return {contains(L"--smoke-test"),
             contains(L"--smoke-test-60"),
             contains(L"--smoke-test-overlay"),
-            contains(L"--force-settings")};
+            contains(L"--force-settings"),
+            contains(L"--audio-mixer-smoke-test")};
 }
 
 bool ShouldShowStartupSettings(const LaunchOptions& options,

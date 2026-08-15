@@ -6,6 +6,7 @@
 #include "config/SettingsStore.h"
 #include "diagnostics/Logger.h"
 #include "ui/SettingsDialog.h"
+#include "ui/AudioMixerWindow.h"
 #include "ui/ViewerWindow.h"
 #include "ui/WindowSizing.h"
 #include "video/VideoTypes.h"
@@ -44,6 +45,47 @@ public:
 private:
     WasapiRenderer*& slot_;
 };
+
+int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
+    runtime.capture.settings.runMode = RunMode::AudioOnly;
+    runtime.capture.settings.audioOnlyHelpVersionSeen = 1;
+    runtime.audioMixControls.Set({100, 100, 100, AudioChannelMode::Stereo, false});
+    AudioMixerRuntime mixer{
+        runtime.capture.settings, runtime.audioMixControls, runtime.spectrumTap,
+        runtime.audioMeters, runtime.audioLatencyStats, runtime.capture.running,
+        runtime.restartToSettings, runtime.capture.audioCapturePacketFrames,
+        runtime.capture.audioCaptureIntervalUs, runtime.audioRingFrames,
+        runtime.audioResamplerFrames, runtime.audioWasapiPaddingFrames,
+        runtime.audioActualBufferFrames, runtime.audioResamplePpm,
+        runtime.underruns, runtime.audioOverrunFrames,
+        runtime.audioLatePacketUnderruns, runtime.audioClippedFrames,
+        L"Synthetic 48 kHz / 16-bit / stereo PCM", L"Synthetic WASAPI output"};
+    HWND window = CreateAudioMixerWindow(instance, mixer);
+    if (!window) return 1;
+    const uint64_t start = GetTickCount64();
+    MSG message{};
+    while (runtime.capture.running.load(std::memory_order_acquire) &&
+           IsWindow(window) && GetTickCount64() - start < 10'000) {
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message == WM_QUIT) {
+                runtime.capture.running.store(false, std::memory_order_release);
+                break;
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        const uint64_t elapsed = GetTickCount64() - start;
+        runtime.capture.audioCapturePacketFrames.store(960, std::memory_order_relaxed);
+        runtime.capture.audioCaptureIntervalUs.store(20'000, std::memory_order_relaxed);
+        runtime.audioRingFrames.store(480 + static_cast<UINT32>((elapsed / 50) % 240), std::memory_order_relaxed);
+        runtime.audioWasapiPaddingFrames.store(240, std::memory_order_relaxed);
+        runtime.audioActualBufferFrames.store(480, std::memory_order_relaxed);
+        runtime.audioResamplePpm.store(static_cast<int>((elapsed / 100) % 20) - 10, std::memory_order_relaxed);
+        Sleep(10);
+    }
+    DestroyAudioMixerWindow(window);
+    return 0;
+}
 }
 
 int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
@@ -68,13 +110,14 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         runtime.audioResamplerUnderruns, runtime.defaultAudioEndpointGeneration,
         runtime.underruns, runtime.capture.audioTrackingStartMs, runtime.capture.overlayGeneration,
         runtime.audioLatencyStats, runtime.audioMixControls,
-        runtime.audioClippedFrames});
+        runtime.audioClippedFrames, runtime.audioMeters});
     ActiveWasapiRendererScope activeRendererScope(
         runtime.activeWasapiRenderer, wasapiRenderer);
     const LaunchOptions launchOptions = ParseLaunchOptions(commandLine);
     const bool smokeTest = launchOptions.smokeTest;
     const bool longSmokeTest = launchOptions.longSmokeTest;
     const bool overlaySmokeTest = launchOptions.overlaySmokeTest;
+    if (launchOptions.audioMixerSmokeTest) return RunAudioMixerSmoke(hInst, runtime);
     if (overlaySmokeTest) {
         runtime.capture.osdVisible.store(true, std::memory_order_release);
         runtime.capture.volumeHudUntilMs.store(GetTickCount64() + 20'000,

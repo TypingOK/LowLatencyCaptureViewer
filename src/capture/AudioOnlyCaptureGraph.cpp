@@ -7,13 +7,35 @@
 
 namespace { template<class T> void Release(T*& value) { if (value) { value->Release(); value=nullptr; } } }
 
+void AssignAudioOnlyCaptureNames(bool separateAudioDevice,
+                                 const std::wstring& sourceName,
+                                 std::wstring& captureDeviceName,
+                                 std::wstring& captureAudioDeviceName) {
+    captureAudioDeviceName = sourceName;
+    if (separateAudioDevice) captureDeviceName.clear();
+    else captureDeviceName = sourceName;
+}
+
 bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime& runtime) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
     CaptureGraph graph; PcmAudioBranch audioBranch; IBaseFilter* source=nullptr; IPin* audioPin=nullptr; bool running=false; bool runAttempted=false;
     do {
         HRESULT hr = E_FAIL;
-        if (!runtime.settings.captureAudioDeviceId.empty()) hr=FindCaptureAudioFilter(runtime.settings.captureAudioDeviceId,L"",&source,&runtime.activeCaptureAudioDeviceName);
-        else { hr=FindCaptureFilter(runtime.settings.captureDeviceId,&source,&runtime.activeCaptureDeviceName); if(SUCCEEDED(hr)){runtime.activeCaptureAudioDeviceName=runtime.activeCaptureDeviceName;hr=FindOutputPinByName(source,kAudioPinName,&audioPin);if(FAILED(hr))hr=FindOutputPinByMajorType(source,MEDIATYPE_Audio,&audioPin);} }
+        if (!runtime.settings.captureAudioDeviceId.empty()) {
+            std::wstring sourceName;
+            hr=FindCaptureAudioFilter(runtime.settings.captureAudioDeviceId,L"",&source,&sourceName);
+            if (SUCCEEDED(hr)) AssignAudioOnlyCaptureNames(true, sourceName,
+                runtime.activeCaptureDeviceName, runtime.activeCaptureAudioDeviceName);
+        } else {
+            std::wstring sourceName;
+            hr=FindCaptureFilter(runtime.settings.captureDeviceId,&source,&sourceName);
+            if(SUCCEEDED(hr)){
+                AssignAudioOnlyCaptureNames(false, sourceName,
+                    runtime.activeCaptureDeviceName, runtime.activeCaptureAudioDeviceName);
+                hr=FindOutputPinByName(source,kAudioPinName,&audioPin);
+                if(FAILED(hr))hr=FindOutputPinByMajorType(source,MEDIATYPE_Audio,&audioPin);
+            }
+        }
         if (FAILED(hr) || FAILED(hr=graph.Create()) || FAILED(hr=graph.graph()->AddFilter(source,L"Audio Capture"))) break;
         if (!audioPin && FAILED(hr=FindOutputPinByMajorType(source,MEDIATYPE_Audio,&audioPin))) break;
         SuggestCaptureBuffer(audioPin);

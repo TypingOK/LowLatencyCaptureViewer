@@ -7,6 +7,8 @@
 #include "ui/ViewerWindowState.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioLatencyStats.h"
+#include "audio/AudioMeterState.h"
+#include "audio/SpectrumAnalyzer.h"
 
 class WasapiRenderer;
 
@@ -15,6 +17,7 @@ struct LaunchOptions {
     bool longSmokeTest = false;
     bool overlaySmokeTest = false;
     bool forceSettings = false;
+    bool audioMixerSmokeTest = false;
 };
 
 LaunchOptions ParseLaunchOptions(PCWSTR commandLine);
@@ -44,6 +47,8 @@ struct ApplicationRuntime {
     AudioMixControls& audioMixControls;
     std::atomic<uint64_t>& audioClippedFrames;
     AudioLatencyStats& audioLatencyStats;
+    AudioMeterState& audioMeters;
+    SpectrumSampleTap& spectrumTap;
     WasapiRenderer*& activeWasapiRenderer;
     HWND& videoHost;
     ViewerWindowState& viewerWindow;

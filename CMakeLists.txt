@@ -35,6 +35,9 @@ add_executable(LowLatencyCaptureViewer
     src/video/VideoFormats.cpp
     src/video/OutputLayout.cpp
     src/ui/WindowSizing.cpp
+    src/ui/AudioMixerUiPolicy.cpp
+    src/ui/AudioOnlyHelp.cpp
+    src/ui/AudioMixerWindow.cpp
     src/ui/SettingsDialog.cpp
     src/ui/ViewerWindow.cpp
     src/app/Application.cpp
@@ -133,6 +136,17 @@ if (BUILD_TESTING)
         target_compile_options(AudioMixerTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME AudioMixerTests COMMAND AudioMixerTests)
+
+    add_executable(AudioMixerUiPolicyTests
+        tests/AudioMixerUiPolicyTests.cpp
+        src/ui/AudioMixerUiPolicy.cpp)
+    target_include_directories(AudioMixerUiPolicyTests PRIVATE src)
+    set_target_properties(AudioMixerUiPolicyTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(AudioMixerUiPolicyTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(AudioMixerUiPolicyTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME AudioMixerUiPolicyTests COMMAND AudioMixerUiPolicyTests)
 
     add_executable(SpectrumAnalyzerTests tests/SpectrumAnalyzerTests.cpp src/audio/SpectrumAnalyzer.cpp)
     target_include_directories(SpectrumAnalyzerTests PRIVATE src)
