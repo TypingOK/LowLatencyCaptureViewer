@@ -48,19 +48,28 @@ int Logger::PrintLocked(FILE* stream, const wchar_t* format, ...) {
 }
 
 int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
-    va_list fileArgs;
-    va_copy(fileArgs, args);
+    va_list savedArgs;
+    va_copy(savedArgs, args);
     const int result = vfwprintf(stream, format, args);
     fflush(stream);
     if (savedLogFile_ && savedLogFile_ != stream) {
-        vfwprintf(savedLogFile_, format, fileArgs);
-        fflush(savedLogFile_);
-        if (limits_.maxPartBytes &&
-            _ftelli64(savedLogFile_) >= static_cast<__int64>(limits_.maxPartBytes)) {
-            OpenNextPartLocked();
-        }
+        va_list measureArgs;
+        va_copy(measureArgs, savedArgs);
+        const int chars = _vscwprintf(format, measureArgs);
+        va_end(measureArgs);
+        if (chars < 0) { fclose(savedLogFile_); savedLogFile_ = nullptr; return result; }
+        std::vector<wchar_t> text(static_cast<size_t>(chars) + 1);
+        va_list renderArgs;
+        va_copy(renderArgs, savedArgs);
+        vswprintf_s(text.data(), text.size(), format, renderArgs);
+        va_end(renderArgs);
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, text.data(), chars, nullptr, 0, nullptr, nullptr);
+        if (bytes <= 0 || static_cast<uint64_t>(bytes) > limits_.maxPartBytes) return result;
+        const __int64 position = _ftelli64(savedLogFile_);
+        if (position > 0 && static_cast<uint64_t>(position) + static_cast<uint64_t>(bytes) > limits_.maxPartBytes && !OpenNextPartLocked()) return result;
+        if (fputws(text.data(), savedLogFile_) == WEOF || fflush(savedLogFile_) != 0) { fclose(savedLogFile_); savedLogFile_ = nullptr; }
     }
-    va_end(fileArgs);
+    va_end(savedArgs);
     return result;
 }
 
@@ -111,6 +120,8 @@ bool Logger::Open(bool enabled) {
     }
 
     savedLogFile_ = file;
+    PruneLocked();
+    if (!savedLogFile_) return false;
     PrintLocked(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
     return true;
 }
@@ -136,7 +147,9 @@ void Logger::PruneLocked() {
     std::vector<File> files;
     const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * limits_.maxAgeDays);
     for (const auto& entry : fs::directory_iterator(directory_, error)) {
-        if (error || !entry.is_regular_file(error)) continue;
+        if (error) continue;
+        const fs::file_status status = entry.symlink_status(error);
+        if (error || status.type() != fs::file_type::regular) continue;
         const std::wstring name = entry.path().filename().wstring();
         if (!IsManagedLogFileName(name)) continue;
         const auto time = entry.last_write_time(error);

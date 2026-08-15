@@ -1,6 +1,6 @@
 # Audio Phase 1 Real-Time Safety Audit
 
-Audit base: `0df31b5`  
+Audit base: `0df31b5`
 Audit implementation: `f673753` plus the audio-only link-boundary target
 
 ## Playback topology

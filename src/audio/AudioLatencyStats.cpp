@@ -5,9 +5,9 @@
 void AudioLatencyStats::ResetWriter(uint64_t nowMs, uint64_t warmupMs) noexcept {
     warmupUntil_ = nowMs + warmupMs; sum_ = count_ = 0; current_ = minimum_ = maximum_ = -1; buckets_ = {}; Publish();
 }
-void AudioLatencyStats::Reset(uint64_t nowMs, uint64_t warmupMs) noexcept { ResetWriter(nowMs, warmupMs); }
 void AudioLatencyStats::RequestReset(uint64_t nowMs, uint64_t warmupMs) noexcept {
-    resetNowMs_.store(nowMs, std::memory_order_relaxed); resetWarmupMs_.store(warmupMs, std::memory_order_relaxed); resetRequest_.fetch_add(1, std::memory_order_release);
+    resetPacked_.store((nowMs << 16) | (warmupMs & 0xffff), std::memory_order_relaxed);
+    resetRequest_.fetch_add(1, std::memory_order_release);
 }
 void AudioLatencyStats::Publish() noexcept {
     generation_.fetch_add(1, std::memory_order_relaxed);
@@ -21,7 +21,7 @@ void AudioLatencyStats::Publish() noexcept {
 }
 void AudioLatencyStats::Observe(uint32_t ring, uint32_t resampler, uint32_t padding, uint64_t nowMs) noexcept {
     const uint64_t requested = resetRequest_.load(std::memory_order_acquire);
-    if (requested != processedReset_.load(std::memory_order_relaxed)) { ResetWriter(resetNowMs_.load(std::memory_order_relaxed), resetWarmupMs_.load(std::memory_order_relaxed)); processedReset_.store(requested, std::memory_order_release); }
+    if (requested != processedReset_.load(std::memory_order_relaxed)) { const uint64_t packed=resetPacked_.load(std::memory_order_acquire); ResetWriter(packed >> 16, packed & 0xffff); processedReset_.store(requested, std::memory_order_release); }
     if (nowMs < warmupUntil_) return;
     const int64_t value=(static_cast<int64_t>(ring)+resampler+padding)*1'000'000/48'000;
     current_=value; minimum_=minimum_<0?value:(std::min)(minimum_,value); maximum_=(std::max)(maximum_,value); sum_+=value; ++count_;

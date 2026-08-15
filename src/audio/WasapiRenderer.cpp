@@ -18,7 +18,7 @@ template <class T> void SafeRelease(T*& value) { if (value) { value->Release(); 
 WAVEFORMATEX PcmOutputFormat() { WAVEFORMATEX format{}; format.wFormatTag=WAVE_FORMAT_PCM; format.nChannels=kChannels; format.nSamplesPerSec=kSampleRate; format.wBitsPerSample=kBitsPerSample; format.nBlockAlign=format.nChannels*format.wBitsPerSample/8; format.nAvgBytesPerSec=format.nSamplesPerSec*format.nBlockAlign; return format; }
 double WasapiRenderer::TargetVolumeGain() const {
     if (backgroundMuted_.load(std::memory_order_acquire)) return 0.0;
-    return volumePercent_.load(std::memory_order_acquire) / 100.0;
+    return context_.mixControls.Load().masterPercent / 100.0;
 }
 
 bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
@@ -368,10 +368,13 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
                         temp[index] = mixed.left; temp[index + 1] = mixed.right;
                         clipped += mixed.clipped ? 1 : 0;
                     } else {
+                        bool frameClipped = false;
                         for (int channel = 0; channel < kChannels; ++channel) {
                             const long scaled = std::lround(static_cast<double>(temp[index + channel]) * gain);
+                            frameClipped = frameClipped || scaled < INT16_MIN || scaled > INT16_MAX;
                             temp[index + channel] = static_cast<int16_t>(std::clamp(scaled, static_cast<long>(INT16_MIN), static_cast<long>(INT16_MAX)));
                         }
+                        clipped += frameClipped ? 1 : 0;
                     }
                 }
             }
@@ -470,7 +473,12 @@ void WasapiRenderer::Stop() {
     if (stopEvent_) { CloseHandle(stopEvent_); stopEvent_ = nullptr; }
 }
 
-void WasapiRenderer::SetVolume(int percent) { volumePercent_.store(percent, std::memory_order_release); }
+void WasapiRenderer::SetVolume(int percent) {
+    volumePercent_.store(percent, std::memory_order_release);
+    auto controls = context_.mixControls.Load();
+    controls.masterPercent = percent;
+    context_.mixControls.Set(controls);
+}
 void WasapiRenderer::SetBackgroundMuted(bool muted) { backgroundMuted_.store(muted, std::memory_order_release); }
 void WasapiRenderer::SetInitialEndpointName(std::wstring name) { SetActiveEndpointName(std::move(name)); }
 std::wstring WasapiRenderer::ActiveEndpointName() const { std::lock_guard<std::mutex> lock(endpointNameMutex_); return activeEndpointName_; }

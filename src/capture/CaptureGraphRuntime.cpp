@@ -18,6 +18,7 @@
 #include <chrono>
 #include <mfapi.h>
 #include <mfidl.h>
+#include <memory>
 #include <thread>
 
 WAVEFORMATEX PcmOutputFormat();
@@ -71,6 +72,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
     IPin* audioNullIn = nullptr;
     ISampleGrabberCB* audioCallback = nullptr;
     PcmAudioBranch pcmAudioBranch;
+    std::unique_ptr<LatestVideoFrame> latest;
     AM_MEDIA_TYPE* activeVideoType = nullptr;
     HANDLE frameEvent = nullptr;
     bool initialized = false;
@@ -146,8 +148,8 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
 
         frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!frameEvent) { hr = HRESULT_FROM_WIN32(GetLastError()); break; }
-        LatestVideoFrame latest(compressedVideo ? 0 : imageBytes, frameEvent,
-                                runtime.videoCapturedFrames, runtime.videoReplacedFrames);
+        latest = std::make_unique<LatestVideoFrame>(compressedVideo ? 0 : imageBytes, frameEvent,
+                                                    runtime.videoCapturedFrames, runtime.videoReplacedFrames);
 
         initializationStage = L"build video sample path";
         hr = CoCreateInstance(CLSID_SampleGrabber, nullptr,
@@ -168,7 +170,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
         if (FAILED(hr)) break;
         grabber->SetOneShot(FALSE);
         grabber->SetBufferSamples(FALSE);
-        callback = CreateVideoCaptureCallback(latest, runtime.osdTrackingActive);
+        callback = CreateVideoCaptureCallback(*latest, runtime.osdTrackingActive);
         hr = grabber->SetCallback(callback, 0);
         if (FAILED(hr)) break;
 
@@ -373,7 +375,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
                 }
                 continue;
             }
-            IMediaSample* videoSample = latest.Take(arrivalUs);
+            IMediaSample* videoSample = latest->Take(arrivalUs);
             if (!videoSample) continue;
             if (renderer.outputConfigurationChanged()) {
                 hr = renderer.initialize(host, preset.width, preset.height,
@@ -465,6 +467,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
     if (audioCallback) audioCallback->Release();
     if (grabber) grabber->SetCallback(nullptr, 0);
     if (callback) callback->Release();
+    latest.reset();
     if (frameEvent) CloseHandle(frameEvent);
     SafeRelease(nullIn);
     SafeRelease(audioNullIn);

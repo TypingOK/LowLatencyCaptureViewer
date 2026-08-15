@@ -29,7 +29,7 @@ AudioMixFrameResult MixStereoFrame(int16_t left, int16_t right,
     else if (c.channelMode == AudioChannelMode::Swap) { left = sourceRight; right = sourceLeft; }
     bool clipped = false;
     const auto scale = [&](int16_t value, int percent) {
-        const long v = c.muted ? 0 : std::lround(static_cast<double>(value) * masterGain * c.masterPercent * percent / 10'000.0);
+        const long v = c.muted ? 0 : std::lround(static_cast<double>(value) * masterGain * percent / 100.0);
         clipped = clipped || v < INT16_MIN || v > INT16_MAX;
         return static_cast<int16_t>(std::clamp(v, static_cast<long>(INT16_MIN), static_cast<long>(INT16_MAX)));
     };

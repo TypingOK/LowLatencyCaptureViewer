@@ -71,10 +71,6 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         runtime.audioClippedFrames});
     ActiveWasapiRendererScope activeRendererScope(
         runtime.activeWasapiRenderer, wasapiRenderer);
-    runtime.capture.volumePercent.store(runtime.capture.settings.volumePercent, std::memory_order_release);
-    runtime.audioMixControls.Set({runtime.capture.settings.volumePercent,
-        runtime.capture.settings.leftVolumePercent, runtime.capture.settings.rightVolumePercent,
-        runtime.capture.settings.channelMode, runtime.capture.settings.audioMuted});
     const LaunchOptions launchOptions = ParseLaunchOptions(commandLine);
     const bool smokeTest = launchOptions.smokeTest;
     const bool longSmokeTest = launchOptions.longSmokeTest;
@@ -91,6 +87,10 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         launchOptions, shiftLaunch, runtime.capture.settings.skipStartupSettings);
     if (showStartupSettings &&
         !ShowSettingsDialog(hInst, runtime.capture.settings, runtime.capture.volumePercent)) return 0;
+    runtime.capture.volumePercent.store(runtime.capture.settings.volumePercent, std::memory_order_release);
+    runtime.audioMixControls.Set({runtime.capture.settings.volumePercent,
+        runtime.capture.settings.leftVolumePercent, runtime.capture.settings.rightVolumePercent,
+        runtime.capture.settings.channelMode, runtime.capture.settings.audioMuted});
 
     // Allocate a console for prototype diagnostics.
     const BOOL allocatedConsole = AllocConsole();

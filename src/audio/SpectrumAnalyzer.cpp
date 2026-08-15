@@ -4,6 +4,14 @@
 #include <cmath>
 #include <complex>
 
+void SpectrumSampleTap::SetEnabled(bool enabled) {
+    if (enabled && !enabled_.exchange(true, std::memory_order_acq_rel)) {
+        readFloor_.store(writeSequence_.load(std::memory_order_acquire), std::memory_order_release);
+    } else if (!enabled) {
+        enabled_.store(false, std::memory_order_release);
+    }
+}
+
 void SpectrumSampleTap::ObserveStereo(const int16_t* samples, size_t frames) {
     if (!enabled_.load(std::memory_order_relaxed) || !samples) return;
     uint64_t sequence = writeSequence_.load(std::memory_order_relaxed);
@@ -13,6 +21,7 @@ void SpectrumSampleTap::ObserveStereo(const int16_t* samples, size_t frames) {
             const int32_t mono = (static_cast<int32_t>(samples[frame * 2]) + samples[frame * 2 + 1]) / 2;
             samples_[sequence % kCapacity].store(static_cast<int16_t>(mono), std::memory_order_relaxed);
             ++sequence;
+            writeSequence_.store(sequence, std::memory_order_release);
         }
         phase = (phase + 1) % 4;
     }
@@ -22,11 +31,13 @@ void SpectrumSampleTap::ObserveStereo(const int16_t* samples, size_t frames) {
 
 size_t SpectrumSampleTap::TakeLatest(std::span<float> out) const {
     const uint64_t end = writeSequence_.load(std::memory_order_acquire);
-    const size_t count = (std::min)(out.size(), static_cast<size_t>((std::min)(end, static_cast<uint64_t>(kCapacity))));
+    const uint64_t floor = readFloor_.load(std::memory_order_acquire);
+    const uint64_t available = end > floor ? end - floor : 0;
+    const size_t count = (std::min)(out.size(), static_cast<size_t>((std::min)(available, static_cast<uint64_t>(kCapacity))));
     const uint64_t start = end - count;
     for (size_t i = 0; i < count; ++i) out[i] = samples_[(start + i) % kCapacity].load(std::memory_order_relaxed) / 32768.0f;
     const uint64_t after = writeSequence_.load(std::memory_order_acquire);
-    return after - end >= kCapacity ? 0 : count;
+    return after == end ? count : 0;
 }
 
 std::array<float, kSpectrumBarCount> CalculateSpectrumBars(std::span<const float> samples, int sampleRate) {
