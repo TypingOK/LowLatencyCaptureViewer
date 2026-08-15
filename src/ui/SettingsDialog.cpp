@@ -553,6 +553,7 @@ static std::wstring SelectedCaptureAudioDeviceId(
 }
 
 static void UpdateVideoCapabilityStatus(SettingsDialogState* state);
+static void UpdateRunModeUi(SettingsDialogState* state);
 
 static bool AudioOnlySelected(const SettingsDialogState* state) {
     return state && state->runModeCombo &&
@@ -707,9 +708,6 @@ static void UpdateVideoCapabilityStatus(SettingsDialogState* state) {
     if (state->frameRateCombo) {
         EnableWindow(state->frameRateCombo, supported ? TRUE : FALSE);
     }
-    if (state->startButton) {
-        EnableWindow(state->startButton, supported ? TRUE : FALSE);
-    }
     if (!state->videoCapabilityStatus) return;
 
     std::wstring message;
@@ -827,7 +825,7 @@ static void PopulatePixelFormatCombo(SettingsDialogState* state) {
         SendMessageW(state->pixelFormatCombo, CB_SETCURSEL,
                      static_cast<WPARAM>(noModeIndex), 0);
         PopulateFrameRateCombo(state);
-        UpdateVideoCapabilityStatus(state);
+        UpdateRunModeUi(state);
         return;
     }
     LRESULT autoIndex = SendMessageW(
@@ -864,7 +862,7 @@ static void PopulatePixelFormatCombo(SettingsDialogState* state) {
     SendMessageW(state->pixelFormatCombo, CB_SETCURSEL,
                  static_cast<WPARAM>(selectedIndex), 0);
     PopulateFrameRateCombo(state);
-    UpdateVideoCapabilityStatus(state);
+    UpdateRunModeUi(state);
 }
 
 static void FollowSettingsDialogMonitor(SettingsDialogState* state,
@@ -1482,7 +1480,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             0, L"BUTTON", UI_TEXT(L"취소"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
             375, 520, 80, 30, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_CANCEL)), instance, nullptr);
-        UpdateVideoCapabilityStatus(state);
+        UpdateRunModeUi(state);
 
         const UINT initialDpi = GetDpiForWindow(hwnd);
         ApplySettingsFont(state, hwnd, initialDpi);
