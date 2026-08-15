@@ -16,6 +16,8 @@ struct PcmAudioBranchConfig {
     std::atomic<LONG>& allocatorBuffers;
 };
 
+bool IsExactCapturePcmFormat(const WAVEFORMATEX& format) noexcept;
+
 class PcmAudioBranch {
 public:
     ~PcmAudioBranch();

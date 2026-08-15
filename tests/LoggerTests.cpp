@@ -151,6 +151,13 @@ int wmain() {
     const auto logs = LogFiles(localAppData.LogDirectory());
     REQUIRE(logs.size() == 1);
     REQUIRE(FileContains(logs.front(), L"concurrent-marker=42"));
+    REQUIRE(savedLogger.Open(true));
+    const auto firstSession=LogFiles(localAppData.LogDirectory());
+    REQUIRE(savedLogger.Open(false));
+    FILE* disabledSink=nullptr; REQUIRE(tmpfile_s(&disabledSink)==0&&disabledSink); REQUIRE(savedLogger.Print(disabledSink,L"not-saved")>=0); std::fclose(disabledSink);
+    REQUIRE(LogFiles(localAppData.LogDirectory()).size()==firstSession.size());
+    Logger collisionLogger; REQUIRE(collisionLogger.Open(true)); collisionLogger.Close();
+    REQUIRE(LogFiles(localAppData.LogDirectory()).size()>=2);
 
     LoggerLimits limits{};
     limits.maxPartBytes = 96;

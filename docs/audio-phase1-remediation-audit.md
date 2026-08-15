@@ -21,7 +21,8 @@ Audit implementation: current working tree after the final remediation pass
 
 - `AudioOnlyCaptureGraph.cpp` creates only DirectShow audio filter graph components and `PcmAudioBranch`; it has no video pin, video callback, decoder, D3D11, DXGI, Media Foundation decoder, swapchain, preview or HWND dependency.
 - `AudioOnlyCaptureLinkTests` compiles and links the audio-only graph, PCM branch, DirectShow helpers, PCM ring, spectrum tap and diagnostics logger without video/D3D implementation sources or graphics libraries.
-- Audio-only cleanup attempts graph stop, detaches the callback, releases local source/pin and branch graph references, destroys `CaptureGraph`, releases the callback object, then calls `CoUninitialize`.
+- Audio-only cleanup attempts graph stop, detaches the callback, releases branch graph references, destroys `CaptureGraph`, releases the callback object and local source/pin references, then calls `CoUninitialize`.
+- `PcmAudioBranch` enumerates the source pin for exact 48 kHz, 16-bit stereo PCM and uses `ConnectDirect`; Intelligent Connect cannot insert a hidden input resampler.
 
 ## Diagnostics and ownership
 
@@ -33,7 +34,7 @@ Audit implementation: current working tree after the final remediation pass
 
 ## Automated verification
 
-Fresh Release build and CTest against `build-refactor` completed after the final remediation pass:
+Fresh configure, Release build and CTest against the new `build-audio-tasks1-6-final` directory completed after the final remediation pass:
 
 ```text
 14/14 tests passed

@@ -185,6 +185,7 @@ if (BUILD_TESTING)
 
     add_executable(PcmAudioBranchTests
         tests/PcmAudioBranchTests.cpp
+        src/capture/CaptureGraph.cpp
         src/capture/PcmAudioBranch.cpp
         src/capture/AudioCaptureCallback.cpp
         src/capture/DirectShowHelpers.cpp

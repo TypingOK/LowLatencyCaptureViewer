@@ -38,6 +38,7 @@ private:
     int PrintLocked(FILE* stream, const wchar_t* format, ...);
     int PrintVLocked(FILE* stream, const wchar_t* format, va_list args);
     bool OpenNextPartLocked(uint64_t firstRecordBytes);
+    bool OpenUniquePartLocked(size_t firstPart);
     bool PruneLocked(uint64_t reservedBytes = 0, size_t reservedFiles = 0);
     void DisableSavedLogLocked() noexcept;
     uint64_t CurrentPartBytesLocked() const;

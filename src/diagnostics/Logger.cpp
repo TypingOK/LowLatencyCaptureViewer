@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fcntl.h>
+#include <io.h>
 #include <vector>
 
 namespace {
@@ -17,6 +19,14 @@ Logger& DefaultLogger() {
 
 bool IsDigits(std::wstring_view value) {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+}
+
+FILE* OpenExclusiveBinary(const std::wstring& path) noexcept {
+    HANDLE handle=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(handle==INVALID_HANDLE_VALUE)return nullptr;
+    const int descriptor=_open_osfhandle(reinterpret_cast<intptr_t>(handle),_O_BINARY|_O_WRONLY);
+    if(descriptor<0){CloseHandle(handle);SetLastError(ERROR_OPEN_FAILED);return nullptr;}
+    FILE* file=_fdopen(descriptor,"wb"); if(!file){_close(descriptor);SetLastError(ERROR_OPEN_FAILED);} return file;
 }
 
 }
@@ -54,7 +64,7 @@ int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
     va_copy(savedArgs, args);
     const int result = vfwprintf(stream, format, args);
     fflush(stream);
-    if (savedLogFile_ && savedLogFile_ != stream) {
+    try { if (savedLogFile_ && savedLogFile_ != stream) {
         va_list measureArgs;
         va_copy(measureArgs, savedArgs);
         const int chars = _vscwprintf(format, measureArgs);
@@ -66,15 +76,15 @@ int Logger::PrintVLocked(FILE* stream, const wchar_t* format, va_list args) {
         vswprintf_s(text.data(), text.size(), format, renderArgs);
         va_end(renderArgs);
         const int byteCount = WideCharToMultiByte(CP_UTF8, 0, text.data(), chars, nullptr, 0, nullptr, nullptr);
-        if (byteCount <= 0) { va_end(savedArgs); return result; }
+        if (byteCount <= 0) { DisableSavedLogLocked(); va_end(savedArgs); return result; }
         std::vector<char> bytes(static_cast<size_t>(byteCount));
-        if (WideCharToMultiByte(CP_UTF8, 0, text.data(), chars, bytes.data(), byteCount, nullptr, nullptr) != byteCount) { va_end(savedArgs); return result; }
+        if (WideCharToMultiByte(CP_UTF8, 0, text.data(), chars, bytes.data(), byteCount, nullptr, nullptr) != byteCount) { DisableSavedLogLocked(); va_end(savedArgs); return result; }
         const uint64_t recordBytes = bytes.size();
         if (recordBytes > limits_.maxPartBytes || recordBytes > limits_.maxTotalBytes) { va_end(savedArgs); return result; }
         if (CurrentPartBytesLocked() + recordBytes > limits_.maxPartBytes && !OpenNextPartLocked(recordBytes)) { va_end(savedArgs); return result; }
         if (!PruneLocked(recordBytes)) { DisableSavedLogLocked(); va_end(savedArgs); return result; }
         if (fwrite(bytes.data(), 1, bytes.size(), savedLogFile_) != bytes.size() || fflush(savedLogFile_) != 0) DisableSavedLogLocked();
-    }
+    }} catch (...) { DisableSavedLogLocked(); }
     va_end(savedArgs);
     return result;
 }
@@ -103,8 +113,9 @@ void Logger::LogHr(const wchar_t* where, HRESULT hr) {
 }
 
 bool Logger::Open(bool enabled) {
-    if (!enabled) return true;
+    try {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!enabled) { DisableSavedLogLocked(); return true; }
     if (savedLogFile_) return true;
 
     EnsureUserDataDirectory();
@@ -118,33 +129,26 @@ bool Logger::Open(bool enabled) {
                time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute,
                time.wSecond);
     sessionStem_ = stem;
-    part_ = 1;
-    const std::wstring path = directory_ + L"\\" + sessionStem_ + L".log";
-    FILE* file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file) {
-        return false;
-    }
-
-    savedLogFile_ = file;
-    currentPath_ = path;
-    PrintLocked(stderr, L"[log] saving diagnostics: %s\n", path.c_str());
+    if(!OpenUniquePartLocked(1))return false;
+    PrintLocked(stderr, L"[log] saving diagnostics: %s\n", currentPath_.c_str());
     return savedLogFile_ != nullptr;
+    } catch (...) { try { std::lock_guard<std::mutex> lock(mutex_); DisableSavedLogLocked(); } catch (...) {} return false; }
 }
 
 bool Logger::OpenNextPartLocked(uint64_t firstRecordBytes) {
     if (!savedLogFile_ || directory_.empty()) return false;
     DisableSavedLogLocked();
     if (!PruneLocked(firstRecordBytes, 1)) return false;
-    if (part_ >= 99) return false;
-    ++part_;
-    wchar_t suffix[24]{};
-    swprintf_s(suffix, L"_part%02zu.log", part_);
-    const std::wstring path = directory_ + L"\\" + sessionStem_ + suffix;
-    FILE* file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file) return false;
-    savedLogFile_ = file;
-    currentPath_ = path;
-    return true;
+    return OpenUniquePartLocked(part_+1);
+}
+
+bool Logger::OpenUniquePartLocked(size_t firstPart) {
+    for(size_t candidate=firstPart;candidate<=99;++candidate){
+        const std::wstring path=candidate==1?directory_+L"\\"+sessionStem_+L".log":directory_+L"\\"+sessionStem_+L"_part"+(candidate<10?L"0":L"")+std::to_wstring(candidate)+L".log";
+        FILE* file=OpenExclusiveBinary(path); if(!file){if(GetLastError()==ERROR_FILE_EXISTS||GetLastError()==ERROR_ALREADY_EXISTS)continue;return false;}
+        savedLogFile_=file;currentPath_=path;part_=candidate;return true;
+    }
+    return false;
 }
 
 uint64_t Logger::CurrentPartBytesLocked() const {
@@ -190,7 +194,7 @@ bool Logger::PruneLocked(uint64_t reservedBytes, size_t reservedFiles) {
     std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return a.time != b.time ? a.time < b.time : a.path.native() < b.path.native(); });
     uint64_t total = 0;
     for (const auto& file : files) { const auto size=fs::file_size(file.path,error); if(error)return false; if (size > UINT64_MAX-total) return false; total += static_cast<uint64_t>(size); }
-    if (reservedBytes > UINT64_MAX-total || reservedFiles > limits_.maxFiles) return false;
+    if (reservedBytes > UINT64_MAX-total) return false;
     while (!files.empty() && (files.size() + reservedFiles > limits_.maxFiles || total + reservedBytes > limits_.maxTotalBytes)) {
         const auto candidate = std::find_if(files.begin(), files.end(), [&](const File& file) { return file.path.wstring() != currentPath_; });
         if (candidate == files.end()) return false;

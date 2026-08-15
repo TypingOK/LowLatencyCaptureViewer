@@ -22,7 +22,7 @@ bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime& runtime) {
         running=true; WaitForSingleObject(runtime.stopEvent,INFINITE); graph.control()->Stop();
     } while(false);
     if(runAttempted && graph.control()) static_cast<void>(graph.control()->Stop());
-    audioBranch.DetachCallback(); Release(audioPin); Release(source);
-    audioBranch.ReleaseGraphReferences(); graph.Reset(); audioBranch.ReleaseCallback();
+    audioBranch.DetachCallback(); audioBranch.ReleaseGraphReferences(); graph.Reset();
+    audioBranch.ReleaseCallback(); Release(audioPin); Release(source);
     CoUninitialize(); return running;
 }
