@@ -269,8 +269,9 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
                 break;
             }
             const HANDLE waitHandles[] = {eventHandle, stopEvent_};
-            const DWORD waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+            const DWORD waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, 100);
             if (waitResult == WAIT_OBJECT_0 + 1) break;
+            if (waitResult == WAIT_TIMEOUT) continue;
             if (waitResult != WAIT_OBJECT_0) continue;
 
             UINT32 padding = 0;
