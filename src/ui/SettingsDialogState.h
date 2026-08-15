@@ -32,7 +32,7 @@ struct SettingsDialogState {
     HWND borderlessCheck = nullptr; HWND windowSnapCheck = nullptr;
     HWND saveLogCheck = nullptr; HWND showConsoleCheck = nullptr;
     HWND skipStartupCheck = nullptr; HWND skipStartupHint = nullptr;
-    HWND versionWatermark = nullptr; HWND advancedToggle = nullptr;
+    HWND versionWatermark = nullptr;
     HWND audioOnlyHelpButton = nullptr;
     HWND startButton = nullptr; HWND cancelButton = nullptr;
     HWND tooltipWindow = nullptr; HWND activeTooltipTarget = nullptr;
@@ -53,6 +53,5 @@ struct SettingsDialogState {
     UINT32 selectedSharedPeriodFrames = 0;
     int selectedBufferMs = kRecommendedWasapiBufferMs;
     bool bufferItemsAreSharedFrames = false;
-    bool showAdvanced = false;
     bool accepted = false;
 };

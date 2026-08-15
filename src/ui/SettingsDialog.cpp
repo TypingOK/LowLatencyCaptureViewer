@@ -74,7 +74,6 @@ constexpr int IDC_SETTINGS_SCALING = 2027;
 constexpr int IDC_SETTINGS_SKIP_STARTUP = 2028;
 constexpr int IDC_SETTINGS_VOLUME_BOOST = 2029;
 constexpr int IDC_SETTINGS_VOLUME_BOOST_HELP = 2030;
-constexpr int IDC_SETTINGS_ADVANCED_TOGGLE = 2031;
 constexpr int IDC_SETTINGS_RUN_MODE = 2032;
 constexpr int IDC_SETTINGS_AUDIO_ONLY_HELP = 2033;
 constexpr UINT WM_AUDIOCLIENT3_PROBE_COMPLETE = WM_APP + 73;
@@ -88,18 +87,12 @@ static int SettingsPixels(int dips, UINT dpi) {
 }
 
 static constexpr int kSettingsClientWidthDip = 950;
-static constexpr int kSettingsBasicClientHeightDip = 510;
 static constexpr int kSettingsAdvancedClientHeightDip = 640;
 
-static int SettingsClientHeightDip(const SettingsDialogState* state) {
-    return state && state->showAdvanced
-        ? kSettingsAdvancedClientHeightDip : kSettingsBasicClientHeightDip;
-}
-
 static SIZE SettingsDialogOuterSize(HWND hwnd, UINT dpi,
-                                    const SettingsDialogState* state) {
+                                    const SettingsDialogState*) {
     RECT rect{0, 0, SettingsPixels(kSettingsClientWidthDip, dpi),
-              SettingsPixels(SettingsClientHeightDip(state), dpi)};
+              SettingsPixels(kSettingsAdvancedClientHeightDip, dpi)};
     const DWORD style =
         static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
     const DWORD exStyle =
@@ -140,62 +133,6 @@ static void ApplySettingsFont(SettingsDialogState* state, HWND hwnd,
 
 static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     if (!state) return;
-    if (!state->showAdvanced) {
-        const bool pixelPerfect = state->pixelCheck &&
-            SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        const bool relativeSize = state->relativeSizeCheck &&
-            SendMessageW(state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        const int relativeY = pixelPerfect ? 346 : 382;
-        const bool showRelativeWarning = pixelPerfect && relativeSize;
-        const int borderlessY = showRelativeWarning
-            ? relativeY + 64 : relativeY + 34;
-
-        PlaceSettingsControl(state->audioLabel, 24, 24, 160, 24, dpi);
-        PlaceSettingsControl(state->audioCombo, 195, 20, 280, 120, dpi);
-        PlaceSettingsControl(state->audioOutputLabel, 24, 68, 160, 24, dpi);
-        PlaceSettingsControl(state->audioOutputCombo, 195, 64, 280, 220, dpi);
-        // Keep background mute beside the audio choices. Starting immediately
-        // on the next launch is an application-behavior preference, so it
-        // stays in the lower settings section with its explanatory text.
-        PlaceSettingsControl(state->muteBackgroundCheck, 24, 112, 451, 28, dpi);
-        // Leave a deliberate gap before application behavior preferences so
-        // language and quick start read as a separate category from audio.
-        PlaceSettingsControl(state->languageLabel, 24, 180, 160, 24, dpi);
-        PlaceSettingsControl(state->languageCombo, 195, 176, 280, 120, dpi);
-        PlaceSettingsControl(state->skipStartupCheck, 24, 224, 451, 28, dpi);
-        PlaceSettingsControl(state->skipStartupHint, 44, 252, 431, 42, dpi);
-        PlaceSettingsControl(state->runModeLabel, 24, 316, 80, 24, dpi);
-        PlaceSettingsControl(state->runModeCombo, 105, 312, 185, 100, dpi);
-        PlaceSettingsControl(state->audioOnlyHelpButton,300,312,150,26,dpi);
-        PlaceSettingsControl(state->advancedToggle, 300, 316, 175, 28, dpi);
-        PlaceSettingsControl(state->versionWatermark, 24, 466, 260, 20, dpi);
-
-        PlaceSettingsControl(state->presentationLabel, 505, 24, 95, 24, dpi);
-        PlaceSettingsControl(state->presentationHelp, 604, 20, 24, 24, dpi);
-        PlaceSettingsControl(state->presentationCombo, 630, 20, 295, 120, dpi);
-        PlaceSettingsControl(state->captureDeviceLabel, 505, 68, 120, 24, dpi);
-        PlaceSettingsControl(state->captureDeviceCombo, 630, 64, 295, 220, dpi);
-        PlaceSettingsControl(state->captureAudioDeviceLabel, 505, 112, 120, 24, dpi);
-        PlaceSettingsControl(state->captureAudioDeviceCombo, 630, 108, 295, 220, dpi);
-        PlaceSettingsControl(state->captureAudioStatus, 630, 112, 295, 24, dpi);
-        PlaceSettingsControl(state->videoLabel, 505, 156, 120, 24, dpi);
-        PlaceSettingsControl(state->videoCombo, 630, 152, 295, 120, dpi);
-        PlaceSettingsControl(state->pixelFormatLabel, 505, 200, 120, 24, dpi);
-        PlaceSettingsControl(state->pixelFormatCombo, 630, 196, 295, 160, dpi);
-        PlaceSettingsControl(state->frameRateLabel, 505, 244, 120, 24, dpi);
-        PlaceSettingsControl(state->frameRateCombo, 630, 240, 295, 200, dpi);
-        PlaceSettingsControl(state->videoCapabilityStatus, 505, 278, 420, 24, dpi);
-        PlaceSettingsControl(state->pixelCheck, 505, 312, 420, 28, dpi);
-        PlaceSettingsControl(state->scalingLabel, 505, 346, 120, 24, dpi);
-        PlaceSettingsControl(state->scalingCombo, 630, 342, 295, 120, dpi);
-        PlaceSettingsControl(state->relativeSizeCheck, 505, relativeY, 420, 28, dpi);
-        PlaceSettingsControl(state->relativeSizeWarning, 525, relativeY + 28,
-                             400, 28, dpi);
-        PlaceSettingsControl(state->borderlessCheck, 505, borderlessY, 420, 28, dpi);
-        PlaceSettingsControl(state->startButton, 745, 454, 80, 30, dpi);
-        PlaceSettingsControl(state->cancelButton, 835, 454, 80, 30, dpi);
-        return;
-    }
 
     PlaceSettingsControl(state->audioLabel, 24, 24, 160, 24, dpi);
     PlaceSettingsControl(state->audioCombo, 195, 20, 280, 120, dpi);
@@ -222,8 +159,7 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->skipStartupHint, 44, 484, 431, 42, dpi);
     PlaceSettingsControl(state->runModeLabel, 24, 540, 80, 24, dpi);
     PlaceSettingsControl(state->runModeCombo, 105, 536, 185, 100, dpi);
-    PlaceSettingsControl(state->audioOnlyHelpButton,300,536,150,26,dpi);
-    PlaceSettingsControl(state->advancedToggle, 300, 540, 175, 28, dpi);
+    PlaceSettingsControl(state->audioOnlyHelpButton,300,536,24,24,dpi);
     PlaceSettingsControl(state->versionWatermark, 24, 596, 260, 20, dpi);
 
     const bool pixelPerfect = state->pixelCheck &&
@@ -275,7 +211,7 @@ static void UpdateScalingControlVisibility(SettingsDialogState* state) {
     if (!state) return;
     const bool pixelPerfect = state->pixelCheck &&
         SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool visible = state->showAdvanced || !pixelPerfect;
+    const bool visible = !pixelPerfect;
     SetSettingsControlVisible(state->scalingLabel, visible);
     SetSettingsControlVisible(state->scalingCombo, visible);
 }
@@ -297,7 +233,6 @@ static void UpdateWindowBehaviorVisibility(SettingsDialogState* state) {
 
 static void UpdateAdvancedControlVisibility(SettingsDialogState* state) {
     if (!state) return;
-    const bool visible = state->showAdvanced;
     for (HWND control : {
              state->bufferLabel, state->bufferCombo, state->audioStatus,
              state->volumeHudLabel, state->volumeHudCombo,
@@ -306,13 +241,10 @@ static void UpdateAdvancedControlVisibility(SettingsDialogState* state) {
              state->pcmQueueLabel, state->pcmQueueHelp, state->pcmQueueCombo,
              state->windowSnapCheck, state->saveLogCheck,
              state->showConsoleCheck}) {
-        SetSettingsControlVisible(control, visible);
+        SetSettingsControlVisible(control, true);
     }
     UpdateScalingControlVisibility(state);
     UpdateWindowBehaviorVisibility(state);
-    SetWindowTextW(state->advancedToggle,
-                   UI_TEXT(visible ? L"⌄ 고급 설정 숨기기"
-                                   : L"▸ 고급 설정"));
 }
 
 static void TrackSettingsTooltip(HWND target, HWND tooltip, bool active) {
@@ -1272,14 +1204,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         SendMessageW(state->runModeCombo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(UI_TEXT(L"영상 + 오디오")));
         SendMessageW(state->runModeCombo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(UI_TEXT(L"오디오 전용")));
         SendMessageW(state->runModeCombo,CB_SETCURSEL,ActiveSettings().runMode==RunMode::AudioOnly?1:0,0);
-        state->advancedToggle = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"▸ 고급 설정"),
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-            24, 520, 190, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_ADVANCED_TOGGLE)),
-            instance, nullptr);
-        state->audioOnlyHelpButton=CreateWindowExW(0,L"BUTTON",UI_TEXT(L"오디오 전용 도움말"),WS_CHILD|WS_VISIBLE|WS_TABSTOP,300,496,150,26,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_AUDIO_ONLY_HELP)),instance,nullptr);
+        state->audioOnlyHelpButton=CreateWindowExW(0,L"BUTTON",L"?",WS_CHILD|WS_VISIBLE|WS_TABSTOP,300,496,24,24,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_AUDIO_ONLY_HELP)),instance,nullptr);
         state->versionWatermark = CreateWindowExW(
             0, L"STATIC", kAppVersionLabel,
             WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
@@ -1680,22 +1605,6 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
                              RDW_UPDATENOW);
             return 0;
         }
-        if (LOWORD(wParam) == IDC_SETTINGS_ADVANCED_TOGGLE &&
-            HIWORD(wParam) == BN_CLICKED) {
-            state->showAdvanced = !state->showAdvanced;
-            const UINT dpi = GetDpiForWindow(hwnd);
-            LayoutSettingsControls(state, dpi);
-            UpdateAdvancedControlVisibility(state);
-            UpdateRunModeUi(state);
-            const SIZE outer = SettingsDialogOuterSize(hwnd, dpi, state);
-            SetWindowPos(hwnd, nullptr, 0, 0, outer.cx, outer.cy,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-            UpdateCaptureAudioSelectionUi(state);
-            RedrawWindow(hwnd, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                             RDW_UPDATENOW);
-            return 0;
-        }
         if (LOWORD(wParam) == IDC_SETTINGS_PIXEL_FORMAT &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             PopulateFrameRateCombo(state);
@@ -1789,7 +1698,7 @@ bool ShowSettingsDialog(HINSTANCE hInst, AppSettings& settings,
     const DWORD settingsExStyle = WS_EX_DLGMODALFRAME;
     RECT settingsRect{0, 0,
                       SettingsPixels(kSettingsClientWidthDip, settingsDpi),
-                      SettingsPixels(SettingsClientHeightDip(&state), settingsDpi)};
+                      SettingsPixels(kSettingsAdvancedClientHeightDip,settingsDpi)};
     AdjustWindowRectExForDpi(&settingsRect, settingsStyle, FALSE,
                              settingsExStyle, settingsDpi);
     const SIZE settingsOuter{settingsRect.right - settingsRect.left,
