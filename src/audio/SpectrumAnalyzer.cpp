@@ -5,21 +5,26 @@
 #include <complex>
 
 void SpectrumSampleTap::SetEnabled(bool enabled) {
-    if (enabled && !enabled_.exchange(true, std::memory_order_acq_rel)) {
-        readFloor_.store(writeSequence_.load(std::memory_order_acquire), std::memory_order_release);
-    } else if (!enabled) {
+    if (enabled) {
+        if (enabled_.load(std::memory_order_acquire)) return;
+        readFloor_.store(writeSequence_.load(std::memory_order_acquire), std::memory_order_relaxed);
+        enabled_.store(true, std::memory_order_release);
+    } else {
         enabled_.store(false, std::memory_order_release);
     }
 }
 
 void SpectrumSampleTap::ObserveStereo(const int16_t* samples, size_t frames) {
-    if (!enabled_.load(std::memory_order_relaxed) || !samples) return;
+    if (!enabled_.load(std::memory_order_acquire) || !samples) return;
     uint64_t sequence = writeSequence_.load(std::memory_order_relaxed);
     uint32_t phase = decimationPhase_.load(std::memory_order_relaxed);
     for (size_t frame = 0; frame < frames; ++frame) {
         if (phase == 0) {
             const int32_t mono = (static_cast<int32_t>(samples[frame * 2]) + samples[frame * 2 + 1]) / 2;
-            samples_[sequence % kCapacity].store(static_cast<int16_t>(mono), std::memory_order_relaxed);
+            const size_t slot = sequence % kCapacity;
+            stamps_[slot].store(sequence * 2 + 1, std::memory_order_release);
+            samples_[slot].store(static_cast<int16_t>(mono), std::memory_order_relaxed);
+            stamps_[slot].store(sequence * 2 + 2, std::memory_order_release);
             ++sequence;
             writeSequence_.store(sequence, std::memory_order_release);
         }
@@ -30,12 +35,21 @@ void SpectrumSampleTap::ObserveStereo(const int16_t* samples, size_t frames) {
 }
 
 size_t SpectrumSampleTap::TakeLatest(std::span<float> out) const {
+    if (!enabled_.load(std::memory_order_acquire)) return 0;
     const uint64_t end = writeSequence_.load(std::memory_order_acquire);
     const uint64_t floor = readFloor_.load(std::memory_order_acquire);
     const uint64_t available = end > floor ? end - floor : 0;
     const size_t count = (std::min)(out.size(), static_cast<size_t>((std::min)(available, static_cast<uint64_t>(kCapacity))));
     const uint64_t start = end - count;
-    for (size_t i = 0; i < count; ++i) out[i] = samples_[(start + i) % kCapacity].load(std::memory_order_relaxed) / 32768.0f;
+    for (size_t i = 0; i < count; ++i) {
+        const uint64_t sequence = start + i;
+        const size_t slot = sequence % kCapacity;
+        const uint64_t expected = sequence * 2 + 2;
+        if (stamps_[slot].load(std::memory_order_acquire) != expected) return 0;
+        const int16_t sample = samples_[slot].load(std::memory_order_relaxed);
+        if (stamps_[slot].load(std::memory_order_acquire) != expected) return 0;
+        out[i] = sample / 32768.0f;
+    }
     const uint64_t after = writeSequence_.load(std::memory_order_acquire);
     return after == end ? count : 0;
 }

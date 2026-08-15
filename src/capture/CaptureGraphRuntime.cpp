@@ -64,18 +64,12 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
     IPin* grabberOut = nullptr;
     IPin* nullIn = nullptr;
     ISampleGrabberCB* callback = nullptr;
-    IBaseFilter* audioGrabberFilter = nullptr;
-    ISampleGrabber* audioGrabber = nullptr;
-    IBaseFilter* audioNullRenderer = nullptr;
-    IPin* audioGrabberIn = nullptr;
-    IPin* audioGrabberOut = nullptr;
-    IPin* audioNullIn = nullptr;
-    ISampleGrabberCB* audioCallback = nullptr;
     PcmAudioBranch pcmAudioBranch;
     std::unique_ptr<LatestVideoFrame> latest;
     AM_MEDIA_TYPE* activeVideoType = nullptr;
     HANDLE frameEvent = nullptr;
     bool initialized = false;
+    bool runAttempted = false;
     const wchar_t* initializationStage = L"create DirectShow graph";
     D3D11Renderer renderer({runtime.settings, runtime.osdVisible, runtime.overlayGeneration,
                             runtime.overlayRenderedFrames, runtime.volumeHudUntilMs,
@@ -224,61 +218,6 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
         SuggestCaptureBuffer(audioPin);
 
         initializationStage = L"build PCM audio sample path";
-#if 0
-        hr = CoCreateInstance(CLSID_SampleGrabber, nullptr,
-                              CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&audioGrabberFilter));
-        if (FAILED(hr)) break;
-        hr = graph->AddFilter(audioGrabberFilter, L"PCM Latest Audio");
-        if (FAILED(hr)) break;
-        hr = audioGrabberFilter->QueryInterface(
-            __uuidof(ISampleGrabber),
-            reinterpret_cast<void**>(&audioGrabber));
-        if (FAILED(hr)) break;
-
-        WAVEFORMATEX audioFormat = PcmOutputFormat();
-        AM_MEDIA_TYPE requestedAudio{};
-        requestedAudio.majortype = MEDIATYPE_Audio;
-        requestedAudio.subtype = MEDIASUBTYPE_PCM;
-        requestedAudio.bFixedSizeSamples = TRUE;
-        requestedAudio.bTemporalCompression = FALSE;
-        requestedAudio.lSampleSize = audioFormat.nBlockAlign;
-        requestedAudio.formattype = FORMAT_WaveFormatEx;
-        requestedAudio.cbFormat = sizeof(audioFormat);
-        requestedAudio.pbFormat =
-            reinterpret_cast<BYTE*>(&audioFormat);
-        hr = audioGrabber->SetMediaType(&requestedAudio);
-        if (FAILED(hr)) break;
-        audioGrabber->SetOneShot(FALSE);
-        audioGrabber->SetBufferSamples(FALSE);
-        audioCallback = CreateAudioCaptureCallback(
-            runtime.ring,
-            {runtime.audioCapturePacketFrames, runtime.audioCaptureIntervalUs,
-             runtime.audioCaptureIntervalTotalUs, runtime.audioCaptureCallbacks,
-             runtime.audioCaptureFrames, runtime.audioMonitorStartMs,
-             runtime.audioLastCaptureCallbackMs},
-            runtime.audioTrackingStartMs);
-        hr = audioGrabber->SetCallback(audioCallback, 0);
-        if (FAILED(hr)) break;
-
-        hr = CoCreateInstance(CLSID_NullRenderer, nullptr,
-                              CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&audioNullRenderer));
-        if (FAILED(hr)) break;
-        hr = graph->AddFilter(audioNullRenderer, L"Audio Null Renderer");
-        if (FAILED(hr)) break;
-        if (FAILED(hr = GetFirstPin(audioGrabberFilter, PINDIR_INPUT,
-                                    &audioGrabberIn))) break;
-        if (FAILED(hr = GetFirstPin(audioGrabberFilter, PINDIR_OUTPUT,
-                                    &audioGrabberOut))) break;
-        if (FAILED(hr = GetFirstPin(audioNullRenderer, PINDIR_INPUT,
-                                    &audioNullIn))) break;
-        if (FAILED(hr = graph->Connect(audioPin, audioGrabberIn))) break;
-        ReportConnectedAudioAllocator(audioGrabberIn,
-                                      runtime.audioCaptureAllocatorFrames,
-                                      runtime.audioCaptureAllocatorBuffers);
-        if (FAILED(hr = graph->Connect(audioGrabberOut, audioNullIn))) break;
-#endif
         hr = pcmAudioBranch.Connect(*graph, *audioPin,
             {runtime.ring,
              {runtime.audioCapturePacketFrames, runtime.audioCaptureIntervalUs,
@@ -290,6 +229,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
         if (FAILED(hr)) break;
 
         initializationStage = L"connect and start capture graph";
+        runAttempted = true;
         hr = control->Run();
         if (FAILED(hr)) break;
         initialized = true;
@@ -462,20 +402,10 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
             LogFilterPins(audioCapture, L"separate capture audio filter");
         }
     }
-    pcmAudioBranch.Reset();
-    if (audioGrabber) audioGrabber->SetCallback(nullptr, 0);
-    if (audioCallback) audioCallback->Release();
+    if (runAttempted && control) static_cast<void>(control->Stop());
+    pcmAudioBranch.DetachCallback();
     if (grabber) grabber->SetCallback(nullptr, 0);
-    if (callback) callback->Release();
-    latest.reset();
-    if (frameEvent) CloseHandle(frameEvent);
     SafeRelease(nullIn);
-    SafeRelease(audioNullIn);
-    SafeRelease(audioGrabberOut);
-    SafeRelease(audioGrabberIn);
-    SafeRelease(audioNullRenderer);
-    SafeRelease(audioGrabber);
-    SafeRelease(audioGrabberFilter);
     SafeRelease(grabberOut);
     SafeRelease(grabberIn);
     SafeRelease(nullRenderer);
@@ -488,7 +418,12 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
     SafeRelease(capture);
     renderer.reset();
     compressedDecoder.reset();
+    pcmAudioBranch.ReleaseGraphReferences();
     captureGraph.Reset();
+    pcmAudioBranch.ReleaseCallback();
+    if (callback) callback->Release();
+    latest.reset();
+    if (frameEvent) CloseHandle(frameEvent);
     if (videoMmcss) AvRevertMmThreadCharacteristics(videoMmcss);
     CoUninitialize();
     return initialized;

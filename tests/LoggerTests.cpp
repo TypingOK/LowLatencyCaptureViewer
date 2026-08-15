@@ -92,6 +92,12 @@ bool FileContains(const std::filesystem::path& path, const wchar_t* marker) {
     return found;
 }
 
+uint64_t TotalBytes(const std::vector<std::filesystem::path>& files) {
+    uint64_t total = 0;
+    for (const auto& file : files) total += std::filesystem::file_size(file);
+    return total;
+}
+
 }  // namespace
 
 int wmain() {
@@ -141,14 +147,21 @@ int wmain() {
     REQUIRE(FileContains(logs.front(), L"concurrent-marker=42"));
 
     LoggerLimits limits{};
-    limits.maxPartBytes = 32;
-    limits.maxFiles = 2;
+    limits.maxPartBytes = 96;
+    limits.maxFiles = 3;
+    limits.maxTotalBytes = 160;
     limits.maxAgeDays = 7;
     Logger rotatingLogger(limits);
     REQUIRE(rotatingLogger.Open(true));
-    REQUIRE(rotatingLogger.Print(stderr, L"0123456789012345678901234567890123456789\n") >= 0);
-    REQUIRE(rotatingLogger.Print(stderr, L"rotation-marker\n") >= 0);
+    FILE* rotationSink = nullptr;
+    REQUIRE(tmpfile_s(&rotationSink) == 0 && rotationSink != nullptr);
+    for (int index = 0; index < 12; ++index)
+        REQUIRE(rotatingLogger.Print(rotationSink, L"record-%02d-한글-0123456789\n", index) >= 0);
     rotatingLogger.Close();
-    REQUIRE(LogFiles(localAppData.LogDirectory()).size() <= 2);
+    std::fclose(rotationSink);
+    const auto rotated = LogFiles(localAppData.LogDirectory());
+    REQUIRE(rotated.size() <= limits.maxFiles);
+    REQUIRE(TotalBytes(rotated) <= limits.maxTotalBytes);
+    for (const auto& file : rotated) REQUIRE(std::filesystem::file_size(file) <= limits.maxPartBytes);
     return 0;
 }

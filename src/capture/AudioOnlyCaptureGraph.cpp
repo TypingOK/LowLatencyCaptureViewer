@@ -9,7 +9,7 @@ namespace { template<class T> void Release(T*& value) { if (value) { value->Rele
 
 bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime& runtime) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
-    CaptureGraph graph; PcmAudioBranch audioBranch; IBaseFilter* source=nullptr; IPin* audioPin=nullptr; bool running=false;
+    CaptureGraph graph; PcmAudioBranch audioBranch; IBaseFilter* source=nullptr; IPin* audioPin=nullptr; bool running=false; bool runAttempted=false;
     do {
         HRESULT hr = E_FAIL;
         if (!runtime.settings.captureAudioDeviceId.empty()) hr=FindCaptureAudioFilter(runtime.settings.captureAudioDeviceId,L"",&source,&runtime.activeCaptureAudioDeviceName);
@@ -18,8 +18,11 @@ bool RunAudioOnlyCapture(AudioOnlyCaptureRuntime& runtime) {
         if (!audioPin && FAILED(hr=FindOutputPinByMajorType(source,MEDIATYPE_Audio,&audioPin))) break;
         SuggestCaptureBuffer(audioPin);
         if (FAILED(hr=audioBranch.Connect(*graph.graph(),*audioPin,{runtime.ring,runtime.stats,runtime.trackingStartMs,&runtime.spectrumTap,runtime.allocatorFrames,runtime.allocatorBuffers}))) break;
-        if (FAILED(hr=graph.control()->Run())) break;
+        runAttempted=true; if (FAILED(hr=graph.control()->Run())) break;
         running=true; WaitForSingleObject(runtime.stopEvent,INFINITE); graph.control()->Stop();
     } while(false);
-    audioBranch.Reset(); graph.Reset(); Release(audioPin); Release(source); CoUninitialize(); return running;
+    if(runAttempted && graph.control()) static_cast<void>(graph.control()->Stop());
+    audioBranch.DetachCallback(); Release(audioPin); Release(source);
+    audioBranch.ReleaseGraphReferences(); graph.Reset(); audioBranch.ReleaseCallback();
+    CoUninitialize(); return running;
 }

@@ -1,7 +1,7 @@
 # Audio Phase 1 Real-Time Safety Audit
 
 Audit base: `0df31b5`
-Audit implementation: `f673753` plus the audio-only link-boundary target
+Audit implementation: current working tree after the final remediation pass
 
 ## Playback topology
 
@@ -27,12 +27,13 @@ Audit implementation: `f673753` plus the audio-only link-boundary target
 
 - `ApplicationState` owns `AudioMixControls`, `audioClippedFrames` and `AudioLatencyStats`; `AudioRuntimeContext` passes required references to WASAPI.
 - WASAPI resets latency statistics after successful `IAudioClient::Start`, including endpoint reopen. The stats writer is the render thread; UI reads atomically published snapshots and submits resets as requests.
-- Spectrum tap samples are independent of playback PCM and may discard a torn/overwritten visualization read rather than wait.
+- Spectrum tap samples are independent of playback PCM. Each slot carries a writing/committed sequence stamp, so the UI discards a concurrently overwritten visualization window rather than waiting.
+- Both combined and audio-only graphs stop best-effort, detach callbacks, destroy graph-owned filter references, destroy the graph, and only then release callback objects and their referenced state.
 - Logger pruning accepts only timestamped `LowLatencyCapture_YYYYMMDD_HHMMSS(_partNN).log` names, so unrelated log files are excluded.
 
 ## Automated verification
 
-Fresh Release build and CTest against `build-refactor` completed after adding `AudioOnlyCaptureLinkTests`:
+Fresh Release build and CTest against `build-refactor` completed after the final remediation pass:
 
 ```text
 13/13 tests passed

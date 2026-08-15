@@ -24,6 +24,8 @@ public:
     PcmAudioBranch& operator=(const PcmAudioBranch&) = delete;
     HRESULT Connect(IGraphBuilder& graph, IPin& sourcePin, const PcmAudioBranchConfig& config);
     void DetachCallback() noexcept;
+    void ReleaseGraphReferences() noexcept;
+    void ReleaseCallback() noexcept;
     void Reset() noexcept;
 private:
     IBaseFilter* grabberFilter_ = nullptr;

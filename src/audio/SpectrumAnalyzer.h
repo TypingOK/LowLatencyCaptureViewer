@@ -12,6 +12,7 @@ public:
     size_t TakeLatest(std::span<float> monoOutput) const;
 private:
     std::array<std::atomic<int16_t>, kCapacity> samples_{};
+    std::array<std::atomic<uint64_t>, kCapacity> stamps_{};
     std::atomic<uint64_t> writeSequence_{0};
     std::atomic<uint64_t> readFloor_{0};
     std::atomic<uint32_t> decimationPhase_{0};

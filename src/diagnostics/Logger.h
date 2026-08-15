@@ -38,12 +38,14 @@ private:
     int PrintLocked(FILE* stream, const wchar_t* format, ...);
     int PrintVLocked(FILE* stream, const wchar_t* format, va_list args);
     bool OpenNextPartLocked();
-    void PruneLocked();
+    bool PruneLocked(uint64_t reservedBytes = 0);
+    uint64_t CurrentPartBytesLocked() const;
 
     FILE* savedLogFile_ = nullptr;
     LoggerLimits limits_{};
     std::wstring directory_;
     std::wstring sessionStem_;
+    std::wstring currentPath_;
     size_t part_ = 0;
     std::mutex mutex_;
 };
