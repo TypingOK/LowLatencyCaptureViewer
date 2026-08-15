@@ -16,6 +16,10 @@ add_executable(LowLatencyCaptureViewer
     src/capture/DeviceEnumerator.cpp
     src/audio/PcmRingBuffer.cpp
     src/audio/DriftResampler.cpp
+    src/audio/AudioEndpointEnumerator.cpp
+    src/audio/DefaultEndpointWatcher.cpp
+    src/audio/WasapiRenderer.cpp
+    src/capture/AudioCaptureCallback.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -91,10 +95,12 @@ if (BUILD_TESTING)
         tests/AudioBufferTests.cpp
         src/audio/PcmRingBuffer.cpp
         src/audio/DriftResampler.cpp
+        src/audio/AudioEndpointEnumerator.cpp
     )
     target_include_directories(AudioBufferTests PRIVATE src)
     set_target_properties(AudioBufferTests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_compile_definitions(AudioBufferTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(AudioBufferTests PRIVATE ole32 oleaut32 uuid)
     if (MSVC)
         target_compile_options(AudioBufferTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()

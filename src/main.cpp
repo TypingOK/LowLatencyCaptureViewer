@@ -67,8 +67,12 @@
 #include "diagnostics/Logger.h"
 #include "audio/DriftResampler.h"
 #include "audio/PcmRingBuffer.h"
+#include "audio/AudioEndpointEnumerator.h"
+#include "audio/DefaultEndpointWatcher.h"
+#include "audio/WasapiRenderer.h"
+#include "capture/AudioCaptureCallback.h"
 
-static AppSettings g_settings{};
+AppSettings g_settings{};
 
 static bool IsEnglishUi() {
     if (g_settings.uiLanguage == UiLanguage::English) return true;
@@ -205,22 +209,12 @@ static const wchar_t* UiText(const wchar_t* korean) {
 
 #define UI_TEXT(text) UiText(text)
 
-struct AudioClient3Support {
-    bool supported = false;
-    HRESULT result = E_FAIL;
-    UINT32 defaultFrames = 0;
-    UINT32 fundamentalFrames = 0;
-    UINT32 minimumFrames = 0;
-    UINT32 maximumFrames = 0;
-    double probeMilliseconds = 0.0;
-};
-
 // 500 ms ring capacity. The program deliberately does NOT wait for this much
 // data; it is only headroom. Old data is dropped if the producer overruns.
 constexpr size_t kRingFrames = 48000 / 2;
 
 static HWND g_videoHost = nullptr;
-static std::atomic<bool> g_running{true};
+std::atomic<bool> g_running{true};
 static std::atomic<bool> g_restartToSettings{false};
 static std::atomic<uint64_t> g_videoCapturedFrames{0};
 static std::atomic<uint64_t> g_videoPresentedFrames{0};
@@ -231,31 +225,31 @@ static std::atomic<int> g_videoConfiguredFps{0};
 static std::atomic<bool> g_videoTearing{false};
 static std::atomic<bool> g_directVideoActive{false};
 static std::atomic<HRESULT> g_captureFailureHr{S_OK};
-static std::atomic<UINT32> g_audioActualBufferFrames{0};
-static std::atomic<UINT32> g_audioWasapiPaddingFrames{0};
-static std::atomic<UINT32> g_audioCapturePacketFrames{0};
+std::atomic<UINT32> g_audioActualBufferFrames{0};
+std::atomic<UINT32> g_audioWasapiPaddingFrames{0};
+std::atomic<UINT32> g_audioCapturePacketFrames{0};
 static std::atomic<int64_t> g_audioCaptureIntervalUs{0};
 static std::atomic<LONG> g_audioCaptureAllocatorFrames{0};
 static std::atomic<LONG> g_audioCaptureAllocatorBuffers{0};
-static std::atomic<UINT32> g_audioRingFrames{0};
-static std::atomic<UINT32> g_audioResamplerFrames{0};
-static std::atomic<int> g_audioResamplePpm{0};
-static std::atomic<uint64_t> g_audioResampledOutputFrames{0};
+std::atomic<UINT32> g_audioRingFrames{0};
+std::atomic<UINT32> g_audioResamplerFrames{0};
+std::atomic<int> g_audioResamplePpm{0};
+std::atomic<uint64_t> g_audioResampledOutputFrames{0};
 static std::atomic<uint64_t> g_audioCaptureCallbacks{0};
 static std::atomic<uint64_t> g_audioCaptureFrames{0};
 static std::atomic<uint64_t> g_audioCaptureIntervalTotalUs{0};
-static std::atomic<uint64_t> g_audioUnderrunFrames{0};
+std::atomic<uint64_t> g_audioUnderrunFrames{0};
 static std::atomic<uint64_t> g_audioOverrunFrames{0};
 static std::atomic<uint64_t> g_audioMonitorStartMs{0};
-static std::atomic<uint64_t> g_audioLastUnderrunMs{0};
+std::atomic<uint64_t> g_audioLastUnderrunMs{0};
 static std::atomic<uint64_t> g_audioLastOverrunMs{0};
-static std::atomic<uint64_t> g_audioLastCaptureCallbackMs{0};
-static std::atomic<uint64_t> g_audioLatePacketUnderruns{0};
-static std::atomic<uint64_t> g_audioResamplerUnderruns{0};
-static std::atomic<UINT32> g_audioMinimumPreRenderFrames{UINT32_MAX};
-static std::atomic<UINT32> g_audioQueueTargetFrames{0};
-static std::atomic<int> g_volumePercent{100};
-static std::atomic<bool> g_backgroundAudioMuted{false};
+std::atomic<uint64_t> g_audioLastCaptureCallbackMs{0};
+std::atomic<uint64_t> g_audioLatePacketUnderruns{0};
+std::atomic<uint64_t> g_audioResamplerUnderruns{0};
+std::atomic<UINT32> g_audioMinimumPreRenderFrames{UINT32_MAX};
+std::atomic<UINT32> g_audioQueueTargetFrames{0};
+std::atomic<int> g_volumePercent{100};
+std::atomic<bool> g_backgroundAudioMuted{false};
 static std::atomic<uint64_t> g_volumeHudUntilMs{0};
 static std::atomic<uint64_t> g_overlayGeneration{1};
 static std::atomic<uint64_t> g_overlayRenderedFrames{0};
@@ -265,14 +259,14 @@ static std::atomic<bool> g_osdVisible{false};
 static constexpr uint64_t kOsdTrackingWarmupMs = 2000;
 static constexpr uint64_t kAudioTrackingWarmupMs = 5000;
 static std::atomic<uint64_t> g_osdTrackingStartMs{UINT64_MAX};
-static std::atomic<uint64_t> g_audioTrackingStartMs{UINT64_MAX};
+std::atomic<uint64_t> g_audioTrackingStartMs{UINT64_MAX};
 static std::atomic<bool> g_captureAudioAvailable{true};
 static std::wstring g_activeCaptureDeviceName = kCaptureName;
 static std::wstring g_activeCaptureAudioDeviceName;
 static std::wstring g_activeAudioOutputName = L"Windows 기본 장치";
 static std::atomic<int> g_activePixelFormat{
     static_cast<int>(VideoPixelFormat::Nv12)};
-static std::atomic<uint64_t> g_defaultAudioEndpointGeneration{0};
+std::atomic<uint64_t> g_defaultAudioEndpointGeneration{0};
 static std::mutex g_activeAudioOutputMutex;
 
 // -----------------------------------------------------------------------------
@@ -339,12 +333,12 @@ static bool OsdTrackingActive() {
         g_osdTrackingStartMs.load(std::memory_order_acquire);
 }
 
-static bool AudioTrackingActive() {
+bool AudioTrackingActive() {
     return GetTickCount64() >=
         g_audioTrackingStartMs.load(std::memory_order_acquire);
 }
 
-static void SetActiveAudioOutputName(const std::wstring& name) {
+void SetActiveAudioOutputName(const std::wstring& name) {
     std::lock_guard<std::mutex> lock(g_activeAudioOutputMutex);
     g_activeAudioOutputName = name;
     g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
@@ -364,181 +358,6 @@ static WAVEFORMATEX PcmOutputFormat() {
     wf.nBlockAlign = wf.nChannels * wf.wBitsPerSample / 8;
     wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
     return wf;
-}
-
-static UINT32 ClosestSupportedSharedPeriod(
-    UINT32 requestedFrames, const AudioClient3Support& support) {
-    if (!support.supported || support.fundamentalFrames == 0) return 0;
-
-    const UINT32 fundamental = support.fundamentalFrames;
-    const UINT32 firstMultiple =
-        (support.minimumFrames + fundamental - 1) / fundamental;
-    const UINT32 lastMultiple = support.maximumFrames / fundamental;
-    if (firstMultiple > lastMultiple) return 0;
-
-    UINT32 requestedMultiple =
-        (requestedFrames + fundamental / 2) / fundamental;
-    requestedMultiple = (std::max)(firstMultiple, requestedMultiple);
-    requestedMultiple = (std::min)(lastMultiple, requestedMultiple);
-    return requestedMultiple * fundamental;
-}
-
-static AudioClient3Support QueryAudioClient3Support(IMMDevice* device) {
-    AudioClient3Support support{};
-    const auto begin = std::chrono::steady_clock::now();
-
-    IAudioClient* baseClient = nullptr;
-    IAudioClient3* client3 = nullptr;
-    HRESULT hr = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER,
-                                  nullptr,
-                                  reinterpret_cast<void**>(&baseClient));
-    if (SUCCEEDED(hr)) {
-        hr = baseClient->QueryInterface(IID_PPV_ARGS(&client3));
-    }
-    if (SUCCEEDED(hr)) {
-        AudioClientProperties properties{};
-        properties.cbSize = sizeof(properties);
-        properties.eCategory = AudioCategory_Media;
-        const HRESULT propertiesHr = client3->SetClientProperties(&properties);
-        if (FAILED(propertiesHr)) hr = propertiesHr;
-    }
-    if (SUCCEEDED(hr)) {
-        const WAVEFORMATEX wf = PcmOutputFormat();
-        hr = client3->GetSharedModeEnginePeriod(
-            &wf, &support.defaultFrames, &support.fundamentalFrames,
-            &support.minimumFrames, &support.maximumFrames);
-    }
-
-    support.result = hr;
-    support.supported = SUCCEEDED(hr) && support.defaultFrames != 0 &&
-                        support.fundamentalFrames != 0 &&
-                        support.minimumFrames != 0 &&
-                        support.maximumFrames >= support.minimumFrames;
-    const auto end = std::chrono::steady_clock::now();
-    support.probeMilliseconds =
-        std::chrono::duration<double, std::milli>(end - begin).count();
-
-    SafeRelease(client3);
-    SafeRelease(baseClient);
-    return support;
-}
-
-static HRESULT GetConfiguredAudioEndpoint(IMMDeviceEnumerator* enumerator,
-                                          const std::wstring& endpointId,
-                                          IMMDevice** device) {
-    if (!enumerator || !device) return E_POINTER;
-    *device = nullptr;
-    return endpointId.empty()
-               ? enumerator->GetDefaultAudioEndpoint(
-                     eRender, eConsole, device)
-               : enumerator->GetDevice(endpointId.c_str(), device);
-}
-
-static AudioClient3Support ProbeAudioClient3Support(
-    const std::wstring& endpointId) {
-    AudioClient3Support support{};
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool uninitialize = SUCCEEDED(hr);
-    if (hr == RPC_E_CHANGED_MODE) hr = S_OK;
-    if (FAILED(hr)) {
-        support.result = hr;
-        return support;
-    }
-
-    IMMDeviceEnumerator* enumerator = nullptr;
-    IMMDevice* device = nullptr;
-    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-                          CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&enumerator));
-    if (SUCCEEDED(hr)) {
-        hr = GetConfiguredAudioEndpoint(enumerator, endpointId, &device);
-    }
-    if (SUCCEEDED(hr)) {
-        support = QueryAudioClient3Support(device);
-    } else {
-        support.result = hr;
-    }
-
-    SafeRelease(device);
-    SafeRelease(enumerator);
-    if (uninitialize) CoUninitialize();
-    return support;
-}
-
-static std::wstring AudioEndpointFriendlyName(IMMDevice* device) {
-    IPropertyStore* store = nullptr;
-    PROPVARIANT value;
-    PropVariantInit(&value);
-    std::wstring result;
-    if (device && SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store)) &&
-        SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &value)) &&
-        value.vt == VT_LPWSTR && value.pwszVal) {
-        result = value.pwszVal;
-    }
-    PropVariantClear(&value);
-    SafeRelease(store);
-    return result;
-}
-
-static std::vector<AudioEndpointInfo> EnumerateAudioEndpoints() {
-    std::vector<AudioEndpointInfo> endpoints;
-    HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool uninitialize = SUCCEEDED(initHr);
-    if (initHr == RPC_E_CHANGED_MODE) initHr = S_OK;
-    if (FAILED(initHr)) return endpoints;
-    IMMDeviceEnumerator* enumerator = nullptr;
-    IMMDeviceCollection* collection = nullptr;
-    IMMDevice* defaultDevice = nullptr;
-    LPWSTR defaultIdRaw = nullptr;
-    std::wstring defaultId;
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-                                  CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(&enumerator));
-    if (SUCCEEDED(hr)) {
-        if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(
-                eRender, eConsole, &defaultDevice)) &&
-            SUCCEEDED(defaultDevice->GetId(&defaultIdRaw)) && defaultIdRaw) {
-            defaultId = defaultIdRaw;
-        }
-        hr = enumerator->EnumAudioEndpoints(
-            eRender, DEVICE_STATE_ACTIVE, &collection);
-    }
-    UINT count = 0;
-    if (collection) collection->GetCount(&count);
-    for (UINT i = 0; i < count; ++i) {
-        IMMDevice* device = nullptr;
-        LPWSTR idRaw = nullptr;
-        if (SUCCEEDED(collection->Item(i, &device)) &&
-            SUCCEEDED(device->GetId(&idRaw)) && idRaw) {
-            AudioEndpointInfo info{};
-            info.id = idRaw;
-            info.name = AudioEndpointFriendlyName(device);
-            info.isDefault = info.id == defaultId;
-            if (!info.name.empty()) endpoints.push_back(std::move(info));
-        }
-        CoTaskMemFree(idRaw);
-        SafeRelease(device);
-    }
-    CoTaskMemFree(defaultIdRaw);
-    SafeRelease(defaultDevice);
-    SafeRelease(collection);
-    SafeRelease(enumerator);
-    if (uninitialize) CoUninitialize();
-    return endpoints;
-}
-
-static std::wstring ConfiguredAudioEndpointName(
-    const std::wstring& endpointId) {
-    const auto endpoints = EnumerateAudioEndpoints();
-    if (!endpointId.empty()) {
-        for (const auto& endpoint : endpoints) {
-            if (endpoint.id == endpointId) return endpoint.name;
-        }
-        return UI_TEXT(L"선택 장치 없음");
-    }
-    for (const auto& endpoint : endpoints) {
-        if (endpoint.isDefault) return endpoint.name + UI_TEXT(L" (기본)");
-    }
-    return UI_TEXT(L"Windows 기본 장치");
 }
 
 static const VideoPresetInfo& CurrentVideoPreset() {
@@ -576,563 +395,16 @@ static int RelativeScaleForMonitor(HMONITOR monitor) {
 // The callback copies only the delivered PCM packet and never blocks capture.
 // -----------------------------------------------------------------------------
 
-static PcmRingBuffer g_ring(kRingFrames, g_audioRingFrames,
+PcmRingBuffer g_ring(kRingFrames, g_audioRingFrames,
                             g_audioOverrunFrames, g_audioLastOverrunMs);
-static std::atomic<uint64_t> g_underruns{0};
+std::atomic<uint64_t> g_underruns{0};
 
 // -----------------------------------------------------------------------------
 // Sample Grabber callback
 // -----------------------------------------------------------------------------
 
-class SampleGrabberCB final : public ISampleGrabberCB {
-public:
-    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
-        if (!ppv) return E_POINTER;
-        if (riid == IID_IUnknown || riid == __uuidof(ISampleGrabberCB)) {
-            *ppv = static_cast<ISampleGrabberCB*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *ppv = nullptr;
-        return E_NOINTERFACE;
-    }
-
-    STDMETHODIMP_(ULONG) AddRef() override {
-        return ++ref_;
-    }
-
-    STDMETHODIMP_(ULONG) Release() override {
-        ULONG r = --ref_;
-        if (r == 0) delete this;
-        return r;
-    }
-
-    STDMETHODIMP SampleCB(double, IMediaSample* pSample) override {
-        if (!pSample) return E_POINTER;
-
-        BYTE* p = nullptr;
-        HRESULT hr = pSample->GetPointer(&p);
-        if (FAILED(hr) || !p) return hr;
-
-        const long bytes = pSample->GetActualDataLength();
-        constexpr long bytesPerFrame = kChannels * (kBitsPerSample / 8);
-        if (bytes <= 0 || bytes % bytesPerFrame != 0) return S_OK;
-
-        const size_t frames = static_cast<size_t>(bytes / bytesPerFrame);
-        const uint64_t nowMs = GetTickCount64();
-        const bool track = AudioTrackingActive();
-        if (track) {
-            uint64_t unsetStart = 0;
-            g_audioMonitorStartMs.compare_exchange_strong(
-                unsetStart, nowMs, std::memory_order_release,
-                std::memory_order_relaxed);
-            g_audioCapturePacketFrames.store(static_cast<UINT32>(frames),
-                                             std::memory_order_release);
-        }
-        const auto now = std::chrono::steady_clock::now();
-        if (hasPreviousCallback_) {
-            const int64_t intervalUs =
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    now - previousCallback_).count();
-            if (track) {
-                g_audioCaptureIntervalUs.store(intervalUs,
-                                               std::memory_order_release);
-                g_audioCaptureIntervalTotalUs.fetch_add(
-                    static_cast<uint64_t>((std::max)(int64_t{0}, intervalUs)),
-                    std::memory_order_relaxed);
-            }
-        }
-        previousCallback_ = now;
-        hasPreviousCallback_ = true;
-        g_audioLastCaptureCallbackMs.store(nowMs,
-                                           std::memory_order_release);
-        if (track) {
-            g_audioCaptureCallbacks.fetch_add(1, std::memory_order_relaxed);
-            g_audioCaptureFrames.fetch_add(frames, std::memory_order_relaxed);
-        }
-        g_ring.Push(reinterpret_cast<const int16_t*>(p), frames, track, nowMs);
-        return S_OK;
-    }
-
-    STDMETHODIMP BufferCB(double, BYTE*, long) override {
-        return E_NOTIMPL;
-    }
-
-private:
-    std::atomic<ULONG> ref_{1};
-    std::chrono::steady_clock::time_point previousCallback_{};
-    bool hasPreviousCallback_ = false;
-};
-
+// Audio capture callback is implemented in src/capture/AudioCaptureCallback.cpp.
 // -----------------------------------------------------------------------------
-// DirectShow helpers
-// -----------------------------------------------------------------------------
-
-
-// -----------------------------------------------------------------------------
-// WASAPI render thread (user-selectable Shared or Exclusive mode)
-// -----------------------------------------------------------------------------
-
-class DefaultAudioEndpointNotification final : public IMMNotificationClient {
-public:
-    STDMETHODIMP QueryInterface(REFIID riid, void** object) override {
-        if (!object) return E_POINTER;
-        if (riid == IID_IUnknown || riid == __uuidof(IMMNotificationClient)) {
-            *object = static_cast<IMMNotificationClient*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *object = nullptr;
-        return E_NOINTERFACE;
-    }
-    STDMETHODIMP_(ULONG) AddRef() override { return ++references_; }
-    STDMETHODIMP_(ULONG) Release() override {
-        const ULONG remaining = --references_;
-        if (!remaining) delete this;
-        return remaining;
-    }
-    STDMETHODIMP OnDefaultDeviceChanged(EDataFlow flow, ERole role,
-                                         LPCWSTR) override {
-        if (flow == eRender && role == eConsole) {
-            g_defaultAudioEndpointGeneration.fetch_add(
-                1, std::memory_order_acq_rel);
-        }
-        return S_OK;
-    }
-    STDMETHODIMP OnDeviceAdded(LPCWSTR) override { return S_OK; }
-    STDMETHODIMP OnDeviceRemoved(LPCWSTR) override { return S_OK; }
-    STDMETHODIMP OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
-    STDMETHODIMP OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
-        return S_OK;
-    }
-
-private:
-    std::atomic<ULONG> references_{1};
-};
-
-static double TargetAudioVolumeGain() {
-    if (g_backgroundAudioMuted.load(std::memory_order_acquire)) return 0.0;
-    return g_volumePercent.load(std::memory_order_acquire) / 100.0;
-}
-
-static bool AudioRenderThreadWasapi(AudioMode mode,
-                                    bool reinitializingEndpoint) {
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(hr)) {
-        LogHr(L"CoInitializeEx(audio render)", hr);
-        return false;
-    }
-
-    const bool exclusive = mode == AudioMode::WasapiExclusive;
-    const bool followDefault = g_settings.audioOutputDeviceId.empty();
-    uint64_t watchedDefaultGeneration =
-        g_defaultAudioEndpointGeneration.load(std::memory_order_acquire);
-    IMMDeviceEnumerator* en = nullptr;
-    IMMDevice* dev = nullptr;
-    IAudioClient* client = nullptr;
-    IAudioClient3* client3 = nullptr;
-    IAudioRenderClient* render = nullptr;
-    DefaultAudioEndpointNotification* endpointNotification = nullptr;
-    bool notificationRegistered = false;
-    bool restartForDefaultChange = false;
-    HANDLE eventHandle = nullptr;
-
-    DWORD taskIndex = 0;
-    HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
-
-    do {
-        hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&en));
-        if (FAILED(hr)) { LogHr(L"CoCreateInstance(MMDeviceEnumerator)", hr); break; }
-
-        if (followDefault) {
-            endpointNotification = new DefaultAudioEndpointNotification();
-            hr = en->RegisterEndpointNotificationCallback(
-                endpointNotification);
-            if (SUCCEEDED(hr)) {
-                notificationRegistered = true;
-                watchedDefaultGeneration =
-                    g_defaultAudioEndpointGeneration.load(
-                        std::memory_order_acquire);
-            } else {
-                LogHr(L"RegisterEndpointNotificationCallback", hr);
-                endpointNotification->Release();
-                endpointNotification = nullptr;
-            }
-        }
-
-        hr = GetConfiguredAudioEndpoint(
-            en, g_settings.audioOutputDeviceId, &dev);
-        if (FAILED(hr)) { LogHr(L"GetConfiguredAudioEndpoint", hr); break; }
-        std::wstring outputName = AudioEndpointFriendlyName(dev);
-        if (outputName.empty()) {
-            outputName = g_settings.audioOutputDeviceId.empty()
-                ? L"Windows 기본 장치" : L"선택한 출력 장치";
-        }
-        fwprintf(stderr, L"[audio] output endpoint: %s%s\n",
-                 outputName.c_str(),
-                 followDefault ? L" (following Windows default)" : L"");
-        SetActiveAudioOutputName(
-            outputName + (followDefault ? L" (기본 추적)" : L""));
-
-        hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
-                           reinterpret_cast<void**>(&client));
-        if (FAILED(hr)) { LogHr(L"Activate(IAudioClient)", hr); break; }
-
-        WAVEFORMATEX wf = PcmOutputFormat();
-
-        WAVEFORMATEX* closest = nullptr;
-        const AUDCLNT_SHAREMODE shareMode = exclusive
-                                                 ? AUDCLNT_SHAREMODE_EXCLUSIVE
-                                                 : AUDCLNT_SHAREMODE_SHARED;
-        hr = client->IsFormatSupported(shareMode, &wf, &closest);
-        if (exclusive) {
-            if (closest) CoTaskMemFree(closest);
-            if (hr != S_OK) {
-                LogHr(L"IAudioClient::IsFormatSupported(exclusive)", hr);
-                break;
-            }
-        } else if (FAILED(hr)) {
-            // Shared mode can still accept the requested PCM format through
-            // the Windows Audio Engine's built-in converter.
-            if (closest) CoTaskMemFree(closest);
-            LogHr(L"IAudioClient::IsFormatSupported(shared)", hr);
-            break;
-        } else if (closest) {
-            CoTaskMemFree(closest);
-        }
-
-        bool usingAudioClient3 = false;
-        UINT32 selectedSharedPeriodFrames = 0;
-        if (!exclusive) {
-            AudioClient3Support support{};
-            hr = client->QueryInterface(IID_PPV_ARGS(&client3));
-            if (SUCCEEDED(hr)) {
-                AudioClientProperties properties{};
-                properties.cbSize = sizeof(properties);
-                properties.eCategory = AudioCategory_Media;
-                hr = client3->SetClientProperties(&properties);
-            }
-            if (SUCCEEDED(hr)) {
-                hr = client3->GetSharedModeEnginePeriod(
-                    &wf, &support.defaultFrames, &support.fundamentalFrames,
-                    &support.minimumFrames, &support.maximumFrames);
-                support.supported = SUCCEEDED(hr);
-            }
-            if (support.supported) {
-                UINT32 requestedFrames = g_settings.wasapiSharedPeriodFrames;
-                if (requestedFrames == 0) {
-                    requestedFrames = static_cast<UINT32>(
-                        g_settings.wasapiBufferMs * kSampleRate / 1000);
-                }
-                selectedSharedPeriodFrames =
-                    ClosestSupportedSharedPeriod(requestedFrames, support);
-                hr = client3->InitializeSharedAudioStream(
-                    AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                    selectedSharedPeriodFrames, &wf, nullptr);
-                if (SUCCEEDED(hr)) {
-                    usingAudioClient3 = true;
-                    fwprintf(stderr,
-                             L"[audio] IAudioClient3 shared period: %u frames "
-                             L"(%.2f ms)\n",
-                             selectedSharedPeriodFrames,
-                             1000.0 * selectedSharedPeriodFrames / kSampleRate);
-                } else {
-                    LogHr(L"IAudioClient3::InitializeSharedAudioStream", hr);
-                }
-            } else {
-                fwprintf(stderr,
-                         L"[audio] IAudioClient3 unavailable for this format; "
-                         L"using classic Shared mode.\n");
-            }
-
-            if (!usingAudioClient3) {
-                // A failed Initialize call can leave an audio client unusable.
-                // Reactivate it before falling back to classic Shared mode.
-                SafeRelease(client3);
-                SafeRelease(client);
-                hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER,
-                                   nullptr,
-                                   reinterpret_cast<void**>(&client));
-                if (FAILED(hr)) {
-                    LogHr(L"Activate(IAudioClient fallback)", hr);
-                    break;
-                }
-                const REFERENCE_TIME hns =
-                    static_cast<REFERENCE_TIME>(g_settings.wasapiBufferMs) *
-                    10'000;
-                hr = client->Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
-                        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                    hns, 0, &wf, nullptr);
-                if (FAILED(hr)) {
-                    LogHr(L"IAudioClient::Initialize(shared fallback/event)",
-                          hr);
-                    break;
-                }
-                fwprintf(stderr,
-                         L"[audio] classic WASAPI Shared fallback active.\n");
-            }
-        } else {
-            const REFERENCE_TIME hns =
-                static_cast<REFERENCE_TIME>(g_settings.wasapiBufferMs) * 10'000;
-            hr = client->Initialize(
-                AUDCLNT_SHAREMODE_EXCLUSIVE,
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                hns, hns, &wf, nullptr);
-            if (FAILED(hr)) {
-                LogHr(L"IAudioClient::Initialize(exclusive/event)", hr);
-                break;
-            }
-        }
-
-        eventHandle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!eventHandle) {
-            fwprintf(stderr, L"CreateEvent failed.\n");
-            break;
-        }
-
-        hr = client->SetEventHandle(eventHandle);
-        if (FAILED(hr)) { LogHr(L"SetEventHandle", hr); break; }
-
-        hr = client->GetService(IID_PPV_ARGS(&render));
-        if (FAILED(hr)) { LogHr(L"GetService(IAudioRenderClient)", hr); break; }
-
-        UINT32 bufferFrames = 0;
-        hr = client->GetBufferSize(&bufferFrames);
-        if (FAILED(hr)) { LogHr(L"GetBufferSize", hr); break; }
-        g_audioActualBufferFrames.store(bufferFrames,
-                                        std::memory_order_release);
-
-        fwprintf(stderr, L"[audio] WASAPI %s buffer: %u frames (%.2f ms)\n",
-                  exclusive ? L"exclusive" : L"shared", bufferFrames,
-                  1000.0 * bufferFrames / kSampleRate);
-        if (exclusive || !usingAudioClient3) {
-            fwprintf(stderr, L"[audio] requested WASAPI buffer: %d ms\n",
-                     g_settings.wasapiBufferMs);
-        }
-
-        BYTE* p = nullptr;
-        hr = render->GetBuffer(bufferFrames, &p);
-        if (FAILED(hr)) { LogHr(L"GetBuffer(prime)", hr); break; }
-        memset(p, 0, static_cast<size_t>(bufferFrames) * wf.nBlockAlign);
-        render->ReleaseBuffer(bufferFrames, 0);
-
-        if (reinitializingEndpoint) {
-            // Capture remains live while a new WASAPI client is constructed.
-            // Drop everything accumulated during that construction immediately
-            // before Start, otherwise every switch permanently adds that setup
-            // time to the live audio delay.
-            g_ring.Clear();
-            g_audioResamplerFrames.store(0, std::memory_order_release);
-            g_audioMinimumPreRenderFrames.store(UINT32_MAX,
-                                                std::memory_order_release);
-            fwprintf(stderr,
-                     L"[audio] endpoint switch: discarded setup backlog "
-                     L"immediately before Start.\n");
-        }
-
-        hr = client->Start();
-        if (FAILED(hr)) { LogHr(L"IAudioClient::Start", hr); break; }
-
-        fwprintf(stderr, L"[audio] WASAPI %s render running.\n",
-                  exclusive ? L"exclusive" : L"shared");
-        fwprintf(stderr, L"[audio] clock-drift correction: %s\n",
-                 g_settings.driftCorrection ==
-                         DriftCorrectionMode::Resample
-                     ? L"16-tap windowed-sinc resampling (+/-1000 ppm)"
-                     : L"off (unaltered PCM samples)");
-
-        std::vector<int16_t> temp(static_cast<size_t>(bufferFrames) * kChannels);
-        DriftResampler driftResampler(g_ring, g_audioResamplerFrames);
-        double filteredQueuedFrames = -1.0;
-        double correctionPpm = 0.0;
-        double currentVolumeGain = TargetAudioVolumeGain();
-        bool audioStarted = false;
-        const UINT32 queueTargetFrames = static_cast<UINT32>(
-            g_settings.pcmQueueTargetMs * kSampleRate / 1000);
-        g_audioQueueTargetFrames.store(queueTargetFrames,
-                                       std::memory_order_release);
-        while (g_running.load()) {
-            if (followDefault && notificationRegistered &&
-                g_defaultAudioEndpointGeneration.load(
-                    std::memory_order_acquire) !=
-                    watchedDefaultGeneration) {
-                restartForDefaultChange = true;
-                fwprintf(stderr,
-                         L"[audio] Windows default output changed; "
-                         L"reinitializing WASAPI only.\n");
-                break;
-            }
-            const DWORD waitResult = WaitForSingleObject(eventHandle, 100);
-            if (waitResult != WAIT_OBJECT_0) continue;
-
-            UINT32 padding = 0;
-            if (FAILED(client->GetCurrentPadding(&padding))) continue;
-            g_audioWasapiPaddingFrames.store(padding,
-                                             std::memory_order_release);
-
-            const UINT32 writable = bufferFrames > padding ? bufferFrames - padding : 0;
-            if (!writable) continue;
-
-            BYTE* out = nullptr;
-            hr = render->GetBuffer(writable, &out);
-            if (FAILED(hr)) continue;
-
-            size_t got = 0;
-            const size_t availableBeforeRender =
-                g_ring.AvailableFrames() + driftResampler.BufferedFrames();
-            if (audioStarted && AudioTrackingActive()) {
-                UINT32 observed = static_cast<UINT32>((std::min)(
-                    availableBeforeRender,
-                    static_cast<size_t>(UINT32_MAX)));
-                UINT32 previousMinimum = g_audioMinimumPreRenderFrames.load(
-                    std::memory_order_relaxed);
-                while (observed < previousMinimum &&
-                       !g_audioMinimumPreRenderFrames.compare_exchange_weak(
-                           previousMinimum, observed,
-                           std::memory_order_release,
-                           std::memory_order_relaxed)) {}
-            }
-            if (g_settings.driftCorrection ==
-                DriftCorrectionMode::Resample) {
-                const double targetFrames =
-                    static_cast<double>(queueTargetFrames);
-                const double queuedFrames = static_cast<double>(
-                    g_audioRingFrames.load(std::memory_order_acquire) +
-                    static_cast<UINT32>((std::min)(
-                        driftResampler.BufferedFrames(),
-                        static_cast<size_t>(UINT32_MAX))));
-                if (!audioStarted && queuedFrames >= targetFrames) {
-                    audioStarted = true;
-                }
-                if (filteredQueuedFrames < 0.0) {
-                    filteredQueuedFrames = queuedFrames;
-                } else {
-                    filteredQueuedFrames +=
-                        (queuedFrames - filteredQueuedFrames) * 0.02;
-                }
-                const double requestedPpm = std::clamp(
-                    (filteredQueuedFrames - targetFrames) * 2.0,
-                    -1000.0, 1000.0);
-                correctionPpm += (requestedPpm - correctionPpm) * 0.02;
-                const double ratio = 1.0 + correctionPpm / 1'000'000.0;
-                if (audioStarted) {
-                    got = driftResampler.Render(temp.data(), writable, ratio);
-                }
-                g_audioResamplePpm.store(
-                    static_cast<int>(std::lround(correctionPpm)),
-                    std::memory_order_release);
-                g_audioResampledOutputFrames.fetch_add(
-                    got, std::memory_order_relaxed);
-            } else {
-                if (!audioStarted &&
-                    g_ring.AvailableFrames() >= queueTargetFrames) {
-                    audioStarted = true;
-                }
-                if (audioStarted) {
-                    got = g_ring.Pop(temp.data(), writable);
-                }
-                g_audioResamplePpm.store(0, std::memory_order_release);
-                g_audioResamplerFrames.store(0, std::memory_order_release);
-            }
-            const double targetVolumeGain = TargetAudioVolumeGain();
-            if (got && (currentVolumeGain != 1.0 ||
-                        targetVolumeGain != 1.0)) {
-                const double gainStep =
-                    (targetVolumeGain - currentVolumeGain) /
-                    static_cast<double>(got);
-                double gain = currentVolumeGain;
-                for (size_t frame = 0; frame < got; ++frame) {
-                    gain += gainStep;
-                    for (int channel = 0; channel < kChannels; ++channel) {
-                        const size_t index =
-                            frame * kChannels +
-                            static_cast<size_t>(channel);
-                        const long scaled = std::lround(
-                            static_cast<double>(temp[index]) * gain);
-                        temp[index] = static_cast<int16_t>(std::clamp(
-                            scaled, static_cast<long>(INT16_MIN),
-                            static_cast<long>(INT16_MAX)));
-                    }
-                }
-            }
-            currentVolumeGain = targetVolumeGain;
-            if (got) memcpy(out, temp.data(), got * wf.nBlockAlign);
-            if (got < writable) {
-                memset(out + got * wf.nBlockAlign, 0,
-                       (writable - static_cast<UINT32>(got)) * wf.nBlockAlign);
-                if (audioStarted && AudioTrackingActive()) {
-                    g_underruns++;
-                    g_audioUnderrunFrames.fetch_add(
-                        writable - static_cast<UINT32>(got),
-                        std::memory_order_relaxed);
-                    g_audioLastUnderrunMs.store(
-                        GetTickCount64(), std::memory_order_release);
-                    if (g_settings.driftCorrection ==
-                            DriftCorrectionMode::Resample &&
-                        availableBeforeRender >= writable) {
-                        // PCM existed for this render request, but the sinc
-                        // filter could not produce every output frame (usually
-                        // insufficient look-ahead at the lowest queue target).
-                        g_audioResamplerUnderruns.fetch_add(
-                            1, std::memory_order_relaxed);
-                    } else {
-                        const uint64_t callbackMs =
-                            g_audioLastCaptureCallbackMs.load(
-                                std::memory_order_acquire);
-                        const UINT32 packetFrames =
-                            g_audioCapturePacketFrames.load(
-                                std::memory_order_acquire);
-                        const uint64_t lateThresholdMs = packetFrames
-                            ? 5 + (1000ull * packetFrames / kSampleRate)
-                            : 15;
-                        const uint64_t nowMs = GetTickCount64();
-                        if (callbackMs &&
-                            nowMs > callbackMs + lateThresholdMs) {
-                            g_audioLatePacketUnderruns.fetch_add(
-                                1, std::memory_order_relaxed);
-                        }
-                    }
-                }
-            }
-            render->ReleaseBuffer(writable, 0);
-        }
-
-        client->Stop();
-    } while (false);
-
-    if (eventHandle) CloseHandle(eventHandle);
-    SafeRelease(render);
-    SafeRelease(client3);
-    SafeRelease(client);
-    SafeRelease(dev);
-    if (en && notificationRegistered && endpointNotification) {
-        en->UnregisterEndpointNotificationCallback(endpointNotification);
-    }
-    if (endpointNotification) endpointNotification->Release();
-    SafeRelease(en);
-    if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
-    CoUninitialize();
-    if (followDefault && notificationRegistered &&
-        g_defaultAudioEndpointGeneration.load(std::memory_order_acquire) !=
-            watchedDefaultGeneration) {
-        restartForDefaultChange = true;
-    }
-    return restartForDefaultChange;
-}
-
-static void AudioRenderThread() {
-    bool reinitializingEndpoint = false;
-    while (g_running.load(std::memory_order_acquire)) {
-        const bool restart = AudioRenderThreadWasapi(
-            g_settings.audioMode, reinitializingEndpoint);
-        if (!restart || !g_running.load(std::memory_order_acquire)) break;
-        reinitializingEndpoint = true;
-    }
-}
 
 // -----------------------------------------------------------------------------
 // Direct video path: DirectShow NV12 -> latest frame -> D3D11 video processor
@@ -2592,7 +1864,7 @@ static bool UnifiedCaptureRenderLoop(HWND host) {
     IPin* audioGrabberIn = nullptr;
     IPin* audioGrabberOut = nullptr;
     IPin* audioNullIn = nullptr;
-    SampleGrabberCB* audioCallback = nullptr;
+    ISampleGrabberCB* audioCallback = nullptr;
     AM_MEDIA_TYPE* activeVideoType = nullptr;
     HANDLE frameEvent = nullptr;
     bool initialized = false;
@@ -2768,7 +2040,13 @@ static bool UnifiedCaptureRenderLoop(HWND host) {
         if (FAILED(hr)) break;
         audioGrabber->SetOneShot(FALSE);
         audioGrabber->SetBufferSamples(FALSE);
-        audioCallback = new SampleGrabberCB();
+        audioCallback = CreateAudioCaptureCallback(
+            g_ring,
+            {g_audioCapturePacketFrames, g_audioCaptureIntervalUs,
+             g_audioCaptureIntervalTotalUs, g_audioCaptureCallbacks,
+             g_audioCaptureFrames, g_audioMonitorStartMs,
+             g_audioLastCaptureCallbackMs},
+            g_audioTrackingStartMs);
         hr = audioGrabber->SetCallback(audioCallback, 0);
         if (FAILED(hr)) break;
 

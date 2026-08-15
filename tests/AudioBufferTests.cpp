@@ -1,4 +1,5 @@
 #include "audio/DriftResampler.h"
+#include "audio/AudioEndpointEnumerator.h"
 #include "audio/PcmRingBuffer.h"
 
 #include <array>
@@ -142,6 +143,17 @@ void TestResamplerResetClearsBufferedState() {
     REQUIRE(resampler.BufferedFrames() == 0);
     REQUIRE(buffered.load() == 0);
 }
+
+void TestSharedPeriodSelectionClampsToSupportedMultiples() {
+    AudioClient3Support support{};
+    support.supported = true;
+    support.fundamentalFrames = 48;
+    support.minimumFrames = 96;
+    support.maximumFrames = 480;
+    REQUIRE(ClosestSupportedSharedPeriod(10, support) == 96);
+    REQUIRE(ClosestSupportedSharedPeriod(250, support) == 240);
+    REQUIRE(ClosestSupportedSharedPeriod(999, support) == 480);
+}
 }  // namespace
 
 int wmain() {
@@ -152,5 +164,6 @@ int wmain() {
     TestUntrackedOverflowDoesNotChangeDiagnostics();
     TestResamplerClampsRatioAndProducesBoundedStereo();
     TestResamplerResetClearsBufferedState();
+    TestSharedPeriodSelectionClampsToSupportedMultiples();
     return 0;
 }
