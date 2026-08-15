@@ -1,4 +1,4 @@
-Low Latency Capture Viewer v1.0.6.2 Beta x64 (continued from the v0.14.2 rework)
+Low Latency Capture Viewer v1.2.0 x64 (continued from the v0.14.2 rework)
 
 v1.0.6.2 Beta settings clarity and capture-audio preflight
 ----------------------------------------------------------

@@ -1,8 +1,8 @@
-; Low Latency Capture Viewer v1.0.6.2 Beta
+; Low Latency Capture Viewer v1.2.0
 ; Build this script with Inno Setup 6 or newer from the installer directory.
 
 #define MyAppName "Low Latency Capture Viewer"
-#define MyAppVersion "1.0.6.2 Beta"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "seria-aa"
 #define MyAppURL "https://github.com/seria-aa/LowLatencyCaptureViewer"
 #define MyAppExeName "LowLatencyCaptureViewer.exe"
@@ -22,8 +22,8 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-OutputDir=..\..\outputs\v1.0.6.2
-OutputBaseFilename=LowLatencyCaptureViewer_v1.0.6.2_Setup
+OutputDir=..\..\outputs\v1.2.0
+OutputBaseFilename=LowLatencyCaptureViewer_v1.2.0_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -31,7 +31,7 @@ CloseApplications=yes
 SetupIconFile=..\assets\LowLatencyCaptureViewer.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Uninstallable=yes
-VersionInfoVersion=1.0.6.2
+VersionInfoVersion=1.2.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName}
 VersionInfoCopyright=Copyright (C) 2026 seria-aa

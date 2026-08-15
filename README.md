@@ -10,9 +10,9 @@ are supported experimentally.
 
 No mpv, FFmpeg, third-party codec pack, or companion executable is required.
 
-> **v1.1.0:** Adds selectable 30 fps capture, integer-scaled pixel-perfect
-> fullscreen with black borders, and an F5 shortcut that restores exact 1:1
-> size. MJPEG remains the only experimental compressed compatibility mode.
+> **v1.2.0:** Adds selectable audio-only monitoring with a mixer, spectrum,
+> app-internal latency diagnostics, and bounded shared logs. It retains v1.1.0's
+> 30 fps, integer-scaled pixel-perfect fullscreen, F5 1:1 restore, and MJPEG mode.
 
 ## Highlights
 
@@ -48,11 +48,11 @@ automatic device reconnect are not supported.
 
 ## Install and run
 
-1. Run `LowLatencyCaptureViewer_v1.1.0_Setup.exe` and follow the wizard.
+1. Run `LowLatencyCaptureViewer_v1.2.0_Setup.exe` and follow the wizard.
 2. Launch **Low Latency Capture Viewer** from the Start menu or the installed
    executable.
 
-A portable `LowLatencyCaptureViewer_v1.1.0_x64.zip` is also available. Extract
+A portable `LowLatencyCaptureViewer_v1.2.0_x64.zip` is also available. Extract
 it anywhere and run `LowLatencyCaptureViewer.exe`.
 
 Settings and diagnostic logs are stored per user in
