@@ -8,11 +8,13 @@
 #include <cstdio>
 #include <new>
 #include <span>
+#include <string>
 
 namespace {
 constexpr wchar_t kClassName[] = L"LowLatencyCaptureViewerAudioMixerClass";
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT kToggle = WM_APP + 7;
+constexpr UINT kCommitGain = WM_APP + 8;
 enum Id : int {
   kMaster = 1001,
   kLeft,
@@ -30,18 +32,29 @@ enum Id : int {
   kMasterLabel,
   kLeftLabel,
   kRightLabel
+  ,kMasterEdit,kLeftEdit,kRightEdit,kMasterPercent,kLeftPercent,kRightPercent,
+  kInput,kOutput,kTheme
 };
 struct State {
   AudioMixerRuntime *runtime = nullptr;
   HWND master = nullptr, left = nullptr, right = nullptr, mute = nullptr,
-       mode = nullptr, status = nullptr, connection = nullptr, clip = nullptr;
+       mode = nullptr, status = nullptr, connection = nullptr, clip = nullptr,
+       input = nullptr, output = nullptr, theme = nullptr;
+  HWND edits[3]{};
   bool diagnostics = false, minimized = false;
   uint64_t startedMs = GetTickCount64();
   UINT dpi = 96;
   HFONT font = nullptr;
+  HBRUSH background = nullptr, field = nullptr;
   std::array<float, SpectrumSampleTap::kCapacity> samples{};
   std::array<float, kSpectrumBarCount> bars{};
 };
+bool Dark(const State& s){return s.runtime->settings.audioMixerTheme==AudioMixerTheme::Dark;}
+void Brushes(State& s){
+  if(s.background)DeleteObject(s.background); if(s.field)DeleteObject(s.field);
+  s.background=CreateSolidBrush(Dark(s)?RGB(24,24,24):GetSysColor(COLOR_WINDOW));
+  s.field=CreateSolidBrush(Dark(s)?RGB(40,40,40):GetSysColor(COLOR_WINDOW));
+}
 int Sc(const State &s, int v) { return MulDiv(v, static_cast<int>(s.dpi), 96); }
 State *St(HWND h) {
   return reinterpret_cast<State *>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -69,6 +82,16 @@ void Apply(State &s) {
   s.runtime->settings.channelMode = v.channelMode;
   s.runtime->controls.Set(v);
 }
+void SetGainText(State& s,int index,int value){
+  wchar_t text[8]{}; swprintf_s(text,L"%d",value); SetWindowTextW(s.edits[index],text);
+}
+int GainValue(const State& s,int index){const auto v=s.runtime->controls.Load();return index==0?v.masterPercent:index==1?v.leftPercent:v.rightPercent;}
+void CommitGain(State& s,int index){
+  wchar_t text[32]{}; GetWindowTextW(s.edits[index],text,32);
+  auto parsed=ParseAudioGainPercent(text); if(!parsed){SetGainText(s,index,GainValue(s,index));return;}
+  SendMessageW(index==0?s.master:index==1?s.left:s.right,TBM_SETPOS,TRUE,*parsed);
+  SetGainText(s,index,*parsed); Apply(s);
+}
 void Font(State &s, HWND h) {
   if (s.font)
     DeleteObject(s.font);
@@ -84,6 +107,7 @@ void Font(State &s, HWND h) {
       reinterpret_cast<LPARAM>(s.font));
 }
 void Layout(State &s, HWND h) {
+  RECT client{};GetClientRect(h,&client);const int cw=client.right;
   auto mv = [&](int id, int x, int y, int w, int z) {
     if (HWND c = GetDlgItem(h, id))
       MoveWindow(c, Sc(s, x), Sc(s, y), Sc(s, w), Sc(s, z), TRUE);
@@ -91,33 +115,32 @@ void Layout(State &s, HWND h) {
   mv(kMasterLabel, 18, 18, 75, 22);
   mv(kLeftLabel, 18, 52, 75, 22);
   mv(kRightLabel, 18, 86, 75, 22);
-  mv(kMaster, 95, 14, 250, 30);
-  mv(kLeft, 95, 48, 250, 30);
-  mv(kRight, 95, 82, 250, 30);
-  mv(kMute, 360, 18, 100, 24);
-  mv(kMode, 360, 52, 150, 150);
-  mv(kDiagnostics, 360, 88, 90, 26);
-  mv(kReset, 455, 88, 90, 26);
-  mv(kHelp, 360, 122, 70, 26);
-  mv(kSettings, 435, 122, 70, 26);
-  mv(kExit, 510, 122, 70, 26);
-  mv(kConnection, 18, 150, 564, 20);
-  mv(kClip, 430, 195, 150, 20);
-  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+  const int sliderW=(std::max)(Sc(s,240),cw-Sc(s,350));
+  mv(kMaster, 90, 14, sliderW, 30); mv(kLeft,90,48,sliderW,30); mv(kRight,90,82,sliderW,30);
+  const int editX=90+sliderW+8;
+  for(int i=0;i<3;++i){mv(kMasterEdit+i,editX,16+i*34,58,24);mv(kMasterPercent+i,editX+61,18+i*34,20,22);}
+  mv(kMute,550,18,90,24); mv(kMode,550,52,150,150);
+  mv(kDiagnostics,18,132,90,28);mv(kReset,114,132,90,28);mv(kHelp,210,132,72,28);
+  mv(kSettings,288,132,72,28);mv(kTheme,366,132,72,28);mv(kExit,444,132,72,28);
+  SIZE size{client.right,client.bottom}; auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,size);
+  auto moveRect=[&](HWND w,const RECT&r){MoveWindow(w,r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);};
+  moveRect(s.connection,l.connectionRect);moveRect(s.input,l.inputRect);moveRect(s.output,l.outputRect);moveRect(s.clip,l.clipRect);
   MoveWindow(s.status, l.diagnosticsRect.left, l.diagnosticsRect.top,
              l.diagnosticsRect.right - l.diagnosticsRect.left,
              l.diagnosticsRect.bottom - l.diagnosticsRect.top, TRUE);
   ShowWindow(s.status, s.diagnostics ? SW_SHOW : SW_HIDE);
 }
-void Resize(State &s, HWND h) {
-  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
-  RECT r{0, 0, l.clientSize.cx, l.clientSize.cy};
+void EnsureMinimum(State &s, HWND h) {
+  auto policy=CalculateAudioMixerSizePolicy(s.diagnostics,s.dpi);
+  RECT client{};GetClientRect(h,&client);
+  if(client.right>=policy.minimumClient.cx&&client.bottom>=policy.minimumClient.cy){Layout(s,h);return;}
+  RECT r{0,0,(std::max)(client.right,policy.minimumClient.cx),(std::max)(client.bottom,policy.minimumClient.cy)};
   AdjustWindowRectExForDpi(
       &r, static_cast<DWORD>(GetWindowLongPtrW(h, GWL_STYLE)), FALSE,
       static_cast<DWORD>(GetWindowLongPtrW(h, GWL_EXSTYLE)), s.dpi);
-  SetWindowPos(h, nullptr, 0, 0, r.right - r.left, r.bottom - r.top,
+  SetWindowPos(h,nullptr,0,0,r.right-r.left,r.bottom-r.top,
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-  Layout(s, h);
+  Layout(s,h);
 }
 void Refresh(State &s, HWND h) {
   if (s.minimized)
@@ -130,16 +153,13 @@ void Refresh(State &s, HWND h) {
       s.bars[i] += (next[i] - s.bars[i]) * .35f;
   }
   wchar_t line[1024]{};
-  swprintf_s(line, L"연결 상태: %s · 입력: %s   →   출력: %s",
+  swprintf_s(line, L"연결 상태: %s",
              s.runtime->running.load(std::memory_order_relaxed)
                  ? L"실행 중"
-                 : L"중지됨",
-             s.runtime->captureAudioName.empty()
-                 ? L"선택 오디오 입력"
-                 : s.runtime->captureAudioName.c_str(),
-             s.runtime->outputName.empty() ? L"Windows 기본 장치"
-                                           : s.runtime->outputName.c_str());
+                 : L"중지됨");
   SetWindowTextW(s.connection, line);
+  swprintf_s(line,L"입력: %s",s.runtime->captureAudioName.empty()?L"선택 오디오 입력":s.runtime->captureAudioName.c_str());SetWindowTextW(s.input,line);
+  swprintf_s(line,L"출력: %s",s.runtime->outputName.empty()?L"Windows 기본 장치":s.runtime->outputName.c_str());SetWindowTextW(s.output,line);
   auto clipped = s.runtime->clippedFrames.load(std::memory_order_relaxed);
   swprintf_s(line, L"클리핑: %llu", static_cast<unsigned long long>(clipped));
   SetWindowTextW(s.clip, line);
@@ -176,14 +196,14 @@ void Refresh(State &s, HWND h) {
                s.runtime->resamplePpm.load());
     SetWindowTextW(s.status, line);
   }
-  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+  RECT client{};GetClientRect(h,&client);auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,{client.right,client.bottom});
   InvalidateRect(h, &l.meterRect, FALSE);
   InvalidateRect(h, &l.spectrumRect, FALSE);
 }
-void Paint(State &s, HDC dc) {
-  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+void Paint(State &s, HWND h, HDC dc) {
+  RECT client{};GetClientRect(h,&client);auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,{client.right,client.bottom});
   SetBkMode(dc, TRANSPARENT);
-  SetTextColor(dc, RGB(235, 235, 235));
+  SetTextColor(dc, Dark(s)?RGB(235,235,235):RGB(25,25,25));
   uint16_t p[2] = {s.runtime->meters.leftPeak.load(),
                    s.runtime->meters.rightPeak.load()};
   for (int i = 0; i < 2; ++i) {
@@ -194,7 +214,7 @@ void Paint(State &s, HDC dc) {
     RECT track{l.meterRect.left + Sc(s, 22), y, l.meterRect.right,
                y + Sc(s, 14)};
     FrameRect(dc, &track,
-              reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+              reinterpret_cast<HBRUSH>(GetStockObject(Dark(s)?WHITE_BRUSH:BLACK_BRUSH)));
     RECT fill = track;
     fill.right = fill.left + MulDiv(track.right - track.left, p[i], 32768);
     HBRUSH b =
@@ -216,13 +236,22 @@ void Paint(State &s, HDC dc) {
   }
   DeleteObject(b);
   FrameRect(dc, &l.spectrumRect,
-            reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+            reinterpret_cast<HBRUSH>(GetStockObject(Dark(s)?WHITE_BRUSH:BLACK_BRUSH)));
 }
 LRESULT CALLBACK Child(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
                        DWORD_PTR) {
   if (IsAudioMixerDiagnosticsKey(m, w)) {
     SendMessageW(GetParent(h), kToggle, 0, 0);
     return 0;
+  }
+  const int id=GetDlgCtrlID(h);
+  if(id>=kMasterEdit&&id<=kRightEdit){
+    if(m==WM_KEYDOWN&&(w==VK_UP||w==VK_DOWN||w==VK_PRIOR||w==VK_NEXT)){
+      wchar_t t[32]{};GetWindowTextW(h,t,32);auto parsed=ParseAudioGainPercent(t);
+      const int value=AdjustAudioGainPercent(parsed.value_or(0),static_cast<UINT>(w));
+      swprintf_s(t,L"%d",value);SetWindowTextW(h,t);SendMessageW(GetParent(h),kCommitGain,id,0);return 0;
+    }
+    if(m==WM_KEYDOWN&&w==VK_RETURN){SendMessageW(GetParent(h),kCommitGain,id,0);return 0;}
   }
   return DefSubclassProc(h, m, w, l);
 }
@@ -256,6 +285,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     make(L"STATIC", L"전체", 0, kMasterLabel);
     make(L"STATIC", L"왼쪽", 0, kLeftLabel);
     make(L"STATIC", L"오른쪽", 0, kRightLabel);
+    make(L"STATIC",L"%",0,kMasterPercent); make(L"STATIC",L"%",0,kLeftPercent); make(L"STATIC",L"%",0,kRightPercent);
     auto slider = [&](int id, int value) {
       HWND c = make(TRACKBAR_CLASSW, nullptr, TBS_AUTOTICKS | WS_TABSTOP, id);
       SendMessageW(c, TBM_SETRANGE, TRUE, MAKELPARAM(0, 200));
@@ -265,6 +295,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     s->master = slider(kMaster, s->runtime->settings.volumePercent);
     s->left = slider(kLeft, s->runtime->settings.leftVolumePercent);
     s->right = slider(kRight, s->runtime->settings.rightVolumePercent);
+    auto edit=[&](int id,int value){HWND c=make(L"EDIT",L"",ES_NUMBER|ES_CENTER|WS_BORDER|WS_TABSTOP,id);wchar_t t[8]{};swprintf_s(t,L"%d",value);SetWindowTextW(c,t);return c;};
+    s->edits[0]=edit(kMasterEdit,s->runtime->settings.volumePercent);
+    s->edits[1]=edit(kLeftEdit,s->runtime->settings.leftVolumePercent);
+    s->edits[2]=edit(kRightEdit,s->runtime->settings.rightVolumePercent);
     s->mute = make(L"BUTTON", L"음소거", BS_AUTOCHECKBOX | WS_TABSTOP, kMute);
     SendMessageW(s->mute, BM_SETCHECK,
                  s->runtime->settings.audioMuted ? BST_CHECKED : BST_UNCHECKED,
@@ -279,11 +313,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     make(L"BUTTON", L"통계 초기화", WS_TABSTOP, kReset);
     make(L"BUTTON", L"도움말", WS_TABSTOP, kHelp);
     make(L"BUTTON", L"설정", WS_TABSTOP, kSettings);
+    s->theme=make(L"BUTTON",AudioMixerThemeActionLabel(s->runtime->settings.audioMixerTheme).data(),WS_TABSTOP,kTheme);
     make(L"BUTTON", L"종료", WS_TABSTOP, kExit);
     s->connection = make(L"STATIC", L"연결 준비 중", SS_LEFT, kConnection);
+    s->input=make(L"STATIC",L"입력:",SS_LEFT|SS_ENDELLIPSIS,kInput);
+    s->output=make(L"STATIC",L"출력:",SS_LEFT|SS_ENDELLIPSIS,kOutput);
     s->clip = make(L"STATIC", L"클리핑: 0", SS_RIGHT, kClip);
     s->status = make(L"STATIC", L"", SS_LEFT, kStatus);
     Font(*s, h);
+    Brushes(*s);
     Layout(*s, h);
     Enable(*s, true);
     SetTimer(h, kTimer, 50, nullptr);
@@ -300,9 +338,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   case kToggle:
     SendMessageW(h, WM_COMMAND, kDiagnostics, 0);
     return 0;
+  case kCommitGain:
+    if(s)CommitGain(*s,static_cast<int>(w)-kMasterEdit);
+    return 0;
   case WM_COMMAND:
     if (!s)
       break;
+    if(HIWORD(w)==EN_KILLFOCUS&&LOWORD(w)>=kMasterEdit&&LOWORD(w)<=kRightEdit){CommitGain(*s,LOWORD(w)-kMasterEdit);return 0;}
     switch (LOWORD(w)) {
     case kMute:
     case kMode:
@@ -310,7 +352,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case kDiagnostics:
       s->diagnostics = !s->diagnostics;
-      Resize(*s, h);
+      EnsureMinimum(*s,h);
       return 0;
     case kReset:
       s->runtime->latencyStats.RequestReset(GetTickCount64(), 2000);
@@ -319,6 +361,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       ShowAudioOnlyHelp(GetModuleHandleW(nullptr), h, 1,
                         s->runtime->settings.audioOnlyHelpVersionSeen);
       return 0;
+    case kTheme:
+      s->runtime->settings.audioMixerTheme=Dark(*s)?AudioMixerTheme::Light:AudioMixerTheme::Dark;
+      Brushes(*s);SetWindowTextW(s->theme,AudioMixerThemeActionLabel(s->runtime->settings.audioMixerTheme).data());
+      RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return 0;
     case kSettings:
       s->runtime->restartToSettings.store(true, std::memory_order_release);
       DestroyWindow(h);
@@ -335,8 +381,12 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         s->minimized = min;
         Enable(*s, SpectrumEnabledForWindowState(min));
       }
+      if(!min)Layout(*s,h);
     }
     return 0;
+  case WM_GETMINMAXINFO:
+    if(s){auto p=CalculateAudioMixerSizePolicy(s->diagnostics,s->dpi);RECT r{0,0,p.minimumClient.cx,p.minimumClient.cy};AdjustWindowRectExForDpi(&r,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_EXSTYLE)),s->dpi);auto* info=reinterpret_cast<MINMAXINFO*>(l);info->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
+    break;
   case WM_DPICHANGED:
     if (s) {
       s->dpi = HIWORD(w);
@@ -344,7 +394,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left,
                    r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
       Font(*s, h);
-      Resize(*s, h);
+      Layout(*s,h);
     }
     return 0;
   case WM_KEYDOWN:
@@ -358,15 +408,19 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     const bool clipping = s && reinterpret_cast<HWND>(l) == s->clip &&
                           s->runtime->clippedFrames.load(
                               std::memory_order_relaxed) > 0;
-    SetTextColor(dc, clipping ? RGB(255, 90, 70) : RGB(235, 235, 235));
+    SetTextColor(dc,clipping?RGB(220,55,45):(Dark(*s)?RGB(235,235,235):RGB(25,25,25)));
     SetBkMode(dc, TRANSPARENT);
-    return reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
+    return reinterpret_cast<LRESULT>(s?s->background:GetStockObject(WHITE_BRUSH));
   }
+  case WM_CTLCOLOREDIT:{HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,Dark(*s)?RGB(245,245,245):RGB(20,20,20));SetBkColor(dc,Dark(*s)?RGB(40,40,40):GetSysColor(COLOR_WINDOW));return reinterpret_cast<LRESULT>(s->field);}
+  case WM_ERASEBKGND:
+    if(s){RECT r{};GetClientRect(h,&r);FillRect(reinterpret_cast<HDC>(w),&r,s->background);return 1;}
+    break;
   case WM_PAINT:
     if (s) {
       PAINTSTRUCT p{};
       HDC dc = BeginPaint(h, &p);
-      Paint(*s, dc);
+      Paint(*s,h,dc);
       EndPaint(h, &p);
       return 0;
     }
@@ -386,6 +440,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (s) {
       if (s->font)
         DeleteObject(s->font);
+      if(s->background)DeleteObject(s->background); if(s->field)DeleteObject(s->field);
       delete s;
       SetWindowLongPtrW(h, GWLP_USERDATA, 0);
     }
@@ -399,15 +454,15 @@ HWND CreateAudioMixerWindow(HINSTANCE i, AudioMixerRuntime &r) {
   wc.lpfnWndProc = Proc;
   wc.hInstance = i;
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-  wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+  wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
   wc.lpszClassName = kClassName;
   if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
     return nullptr;
   UINT dpi = GetDpiForSystem();
-  auto l = CalculateAudioMixerLayout(false, dpi);
-  RECT q{0, 0, l.clientSize.cx, l.clientSize.cy};
+  auto size=CalculateAudioMixerSizePolicy(false,dpi).defaultClient;
+  RECT q{0,0,size.cx,size.cy};
   DWORD style =
-      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
+      WS_OVERLAPPEDWINDOW | WS_VISIBLE;
   AdjustWindowRectExForDpi(&q, style, FALSE, 0, dpi);
   HWND w = CreateWindowExW(0, kClassName,
                            L"Low Latency Capture Viewer - Audio Mixer", style,

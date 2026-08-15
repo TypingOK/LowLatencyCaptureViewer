@@ -57,6 +57,9 @@ int wmain() {
     REQUIRE(AdjustAudioGainPercent(100, VK_DOWN) == 99);
     REQUIRE(AdjustAudioGainPercent(195, VK_NEXT) == 185);
     REQUIRE(AdjustAudioGainPercent(195, VK_PRIOR) == 200);
+    REQUIRE(AudioMixerThemeActionLabel(AudioMixerTheme::Light) == L"어둡게");
+    REQUIRE(AudioMixerThemeActionLabel(AudioMixerTheme::Dark) == L"밝게");
+    REQUIRE(AudioMixerGainTrackbarPosition(137) == 137);
 
     REQUIRE(PeakMagnitude(0) == 0);
     REQUIRE(PeakMagnitude(-1234) == 1234);

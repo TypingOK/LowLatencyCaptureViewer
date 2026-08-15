@@ -24,4 +24,6 @@ AudioMixerSizePolicy CalculateAudioMixerSizePolicy(bool diagnosticsVisible, UINT
 AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi, SIZE clientSize) noexcept;
 std::optional<int> ParseAudioGainPercent(std::wstring_view text) noexcept;
 int AdjustAudioGainPercent(int current, UINT virtualKey) noexcept;
+std::wstring_view AudioMixerThemeActionLabel(AudioMixerTheme theme) noexcept;
+int AudioMixerGainTrackbarPosition(int percent) noexcept;
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept;

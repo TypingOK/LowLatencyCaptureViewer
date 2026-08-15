@@ -53,6 +53,14 @@ int AdjustAudioGainPercent(int current, UINT key) noexcept {
     return std::clamp(current+delta,0,200);
 }
 
+std::wstring_view AudioMixerThemeActionLabel(AudioMixerTheme theme) noexcept {
+    return theme==AudioMixerTheme::Dark ? L"밝게" : L"어둡게";
+}
+
+int AudioMixerGainTrackbarPosition(int percent) noexcept {
+    return std::clamp(percent,0,200);
+}
+
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept {
     return message == WM_KEYDOWN && key == VK_TAB;
 }
