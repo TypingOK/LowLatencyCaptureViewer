@@ -30,6 +30,8 @@ enum Id : int {
   kStatus,
   kConnection,
   kClip,
+  kLeftPeak,
+  kRightPeak,
   kMasterLabel,
   kLeftLabel,
   kRightLabel
@@ -40,7 +42,8 @@ struct State {
   AudioMixerRuntime *runtime = nullptr;
   HWND master = nullptr, left = nullptr, right = nullptr, mute = nullptr,
        mode = nullptr, status = nullptr, connection = nullptr, clip = nullptr,
-       input = nullptr, output = nullptr, theme = nullptr;
+       leftPeak = nullptr, rightPeak = nullptr, input = nullptr,
+       output = nullptr, theme = nullptr;
   HWND edits[3]{};
   bool diagnostics = false, minimized = false;
   uint64_t startedMs = GetTickCount64();
@@ -60,7 +63,6 @@ void ApplyTheme(State& s,HWND h){
   EnumChildWindows(h,[](HWND c,LPARAM p){SetWindowTheme(c,p?L"DarkMode_Explorer":L"Explorer",nullptr);return TRUE;},dark?1:0);
   RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_FRAME);
 }
-int Sc(const State &s, int v) { return MulDiv(v, static_cast<int>(s.dpi), 96); }
 State *St(HWND h) {
   return reinterpret_cast<State *>(GetWindowLongPtrW(h, GWLP_USERDATA));
 }
@@ -118,6 +120,7 @@ void Layout(State &s, HWND h) {
   moveRect(s.mute,l.muteRect);moveRect(s.mode,l.modeRect);
   for(int i=0;i<6;++i)moveRect(GetDlgItem(h,kDiagnostics+i),l.commandRects[i]);
   moveRect(s.connection,l.connectionRect);moveRect(s.input,l.inputRect);moveRect(s.output,l.outputRect);moveRect(s.clip,l.clipRect);
+  moveRect(s.leftPeak,l.leftPeakRect);moveRect(s.rightPeak,l.rightPeakRect);
   MoveWindow(s.status, l.diagnosticsRect.left, l.diagnosticsRect.top,
              l.diagnosticsRect.right - l.diagnosticsRect.left,
              l.diagnosticsRect.bottom - l.diagnosticsRect.top, TRUE);
@@ -135,7 +138,7 @@ void EnsureMinimum(State &s, HWND h) {
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   Layout(s,h);
 }
-void Refresh(State &s, HWND h) {
+void Refresh(State &s) {
   if (s.minimized)
     return;
   if(s.runtime->renderer){const auto generation=s.runtime->renderer->ActiveEndpointGeneration();if(ShouldRefreshEndpointName(s.endpointGeneration,generation)){s.runtime->outputName=s.runtime->renderer->ActiveEndpointName();s.endpointGeneration=generation;}}
@@ -150,15 +153,26 @@ void Refresh(State &s, HWND h) {
   auto clipped = s.runtime->clippedFrames.load(std::memory_order_relaxed);
   swprintf_s(line, L"클리핑: %llu", static_cast<unsigned long long>(clipped));
   SetWindowTextW(s.clip, line);
+  const uint16_t leftPeak =
+      s.runtime->meters.leftPeak.load(std::memory_order_relaxed);
+  const uint16_t rightPeak =
+      s.runtime->meters.rightPeak.load(std::memory_order_relaxed);
+  const auto setPeakText = [&](HWND control, wchar_t channel,
+                               uint16_t magnitude) {
+    const double dbfs = AudioPeakDbfs(magnitude);
+    if (std::isinf(dbfs))
+      swprintf_s(line, L"%c 순간 피크: -∞ dBFS", channel);
+    else
+      swprintf_s(line, L"%c 순간 피크: %.1f dBFS", channel, dbfs);
+    SetWindowTextW(control, line);
+  };
+  setPeakText(s.leftPeak, L'L', leftPeak);
+  setPeakText(s.rightPeak, L'R', rightPeak);
   if (s.diagnostics) {
     auto q = s.runtime->latencyStats.Snapshot();
     const auto controls = s.runtime->controls.Load();
     const uint64_t elapsedSeconds =
         (GetTickCount64() - s.startedMs) / 1000;
-    const uint16_t leftPeak =
-        s.runtime->meters.leftPeak.load(std::memory_order_relaxed);
-    const uint16_t rightPeak =
-        s.runtime->meters.rightPeak.load(std::memory_order_relaxed);
     swprintf_s(line,
                L"입력 형식: PCM 48 kHz / 16-bit / stereo · 경과 %llu s\r\n"
                L"gain: master %d%% · L %d%% · R %d%% · peak %u/%u · clipped %llu\r\n"
@@ -182,31 +196,6 @@ void Refresh(State &s, HWND h) {
                static_cast<unsigned long long>(s.runtime->latePackets.load()),
                s.runtime->resamplePpm.load());
     SetWindowTextW(s.status, line);
-  }
-  RECT client{};GetClientRect(h,&client);auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,{client.right,client.bottom});
-  InvalidateRect(h, &l.meterRect, FALSE);
-}
-void Paint(State &s, HWND h, HDC dc) {
-  RECT client{};GetClientRect(h,&client);auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,{client.right,client.bottom});
-  SetBkMode(dc, TRANSPARENT);
-  SetTextColor(dc, Dark(s)?RGB(235,235,235):RGB(25,25,25));
-  uint16_t p[2] = {s.runtime->meters.leftPeak.load(),
-                   s.runtime->meters.rightPeak.load()};
-  for (int i = 0; i < 2; ++i) {
-    int y = l.meterRect.top + Sc(s, i * 21);
-    RECT label{l.meterRect.left, y, l.meterRect.left + Sc(s, 20),
-               y + Sc(s, 16)};
-    DrawTextW(dc, i ? L"R" : L"L", -1, &label, DT_LEFT);
-    RECT track{l.meterRect.left + Sc(s, 22), y, l.meterRect.right,
-               y + Sc(s, 14)};
-    FrameRect(dc, &track,
-              reinterpret_cast<HBRUSH>(GetStockObject(Dark(s)?WHITE_BRUSH:BLACK_BRUSH)));
-    RECT fill = track;
-    fill.right = fill.left + MulDiv(track.right - track.left, p[i], 32768);
-    HBRUSH b =
-        CreateSolidBrush(p[i] > 32000 ? RGB(230, 60, 45) : RGB(45, 185, 110));
-    FillRect(dc, &fill, b);
-    DeleteObject(b);
   }
 }
 LRESULT CALLBACK Child(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
@@ -291,6 +280,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     s->input=make(L"STATIC",L"입력:",SS_LEFT|SS_ENDELLIPSIS,kInput);
     s->output=make(L"STATIC",L"출력:",SS_LEFT|SS_ENDELLIPSIS,kOutput);
     s->clip = make(L"STATIC", L"클리핑: 0", SS_RIGHT, kClip);
+    s->leftPeak = make(L"STATIC", L"L 순간 피크: -∞ dBFS", SS_CENTER,
+                       kLeftPeak);
+    s->rightPeak = make(L"STATIC", L"R 순간 피크: -∞ dBFS", SS_CENTER,
+                        kRightPeak);
     s->status = make(L"STATIC", L"", SS_LEFT, kStatus);
     Font(*s, h);
     ApplyTheme(*s,h);
@@ -301,7 +294,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_TIMER:
     if (s && w == kTimer)
-      Refresh(*s, h);
+      Refresh(*s);
     return 0;
   case WM_HSCROLL:
     if(s){Apply(*s);const auto values=s->runtime->controls.Load();SetGainText(*s,0,values.masterPercent);SetGainText(*s,1,values.leftPercent);SetGainText(*s,2,values.rightPercent);}
@@ -375,25 +368,30 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     break;
   case WM_CTLCOLORSTATIC: {
     HDC dc = reinterpret_cast<HDC>(w);
-    const bool clipping = s && reinterpret_cast<HWND>(l) == s->clip &&
+    const HWND control = reinterpret_cast<HWND>(l);
+    const bool clipping = s && control == s->clip &&
                           s->runtime->clippedFrames.load(
                               std::memory_order_relaxed) > 0;
-    SetTextColor(dc,clipping?RGB(220,55,45):(Dark(*s)?RGB(235,235,235):RGB(25,25,25)));
+    AudioPeakSeverity severity = AudioPeakSeverity::Normal;
+    if (s && control == s->leftPeak)
+      severity = ClassifyAudioPeak(
+          s->runtime->meters.leftPeak.load(std::memory_order_relaxed));
+    else if (s && control == s->rightPeak)
+      severity = ClassifyAudioPeak(
+          s->runtime->meters.rightPeak.load(std::memory_order_relaxed));
+    const COLORREF normal = Dark(*s) ? RGB(235,235,235) : RGB(25,25,25);
+    const COLORREF color = clipping || severity == AudioPeakSeverity::Clipping
+                               ? RGB(220,55,45)
+                               : severity == AudioPeakSeverity::Warning
+                                     ? RGB(220,140,20)
+                                     : normal;
+    SetTextColor(dc,color);
     SetBkMode(dc, TRANSPARENT);
     return reinterpret_cast<LRESULT>(s?s->background:GetStockObject(WHITE_BRUSH));
   }
   case WM_CTLCOLOREDIT:{HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,Dark(*s)?RGB(245,245,245):RGB(20,20,20));SetBkColor(dc,Dark(*s)?RGB(40,40,40):GetSysColor(COLOR_WINDOW));return reinterpret_cast<LRESULT>(s->field);}
   case WM_ERASEBKGND:
     if(s){RECT r{};GetClientRect(h,&r);FillRect(reinterpret_cast<HDC>(w),&r,s->background);return 1;}
-    break;
-  case WM_PAINT:
-    if (s) {
-      PAINTSTRUCT p{};
-      HDC dc = BeginPaint(h, &p);
-      Paint(*s,h,dc);
-      EndPaint(h, &p);
-      return 0;
-    }
     break;
   case WM_CLOSE:
     DestroyWindow(h);

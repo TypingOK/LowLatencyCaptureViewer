@@ -1,6 +1,7 @@
 #include "ui/AudioMixerUiPolicy.h"
 #include <algorithm>
 #include <cwchar>
+#include <cmath>
 #include <string>
 
 bool ShouldShowAudioOnlyHelp(RunMode mode, int versionSeen,
@@ -12,8 +13,8 @@ AudioMixerSizePolicy CalculateAudioMixerSizePolicy(bool diagnosticsVisible, UINT
     const auto s = [dpi](int value) {
         return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
     };
-    return {{s(720), s(diagnosticsVisible ? 600 : 440)},
-            {s(820), s(diagnosticsVisible ? 660 : 520)}};
+    return {{s(720), s(diagnosticsVisible ? 530 : 340)},
+            {s(820), s(diagnosticsVisible ? 580 : 380)}};
 }
 
 AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi,
@@ -29,7 +30,9 @@ AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi,
     layout.connectionRect={left,s(184),right,s(206)};
     layout.inputRect={left,s(210),right,s(232)};
     layout.outputRect={left,s(236),right,s(258)};
-    layout.meterRect={left,s(282),right,s(328)};
+    const int peakMiddle=(left+right)/2;
+    layout.leftPeakRect={left,s(282),peakMiddle-s(8),s(326)};
+    layout.rightPeakRect={peakMiddle+s(8),s(282),right,s(326)};
     layout.clipRect={right-s(180),s(260),right,s(278)};
     const int diagnosticHeight=diagnosticsVisible?s(166):0;
     const int bottom=clientSize.cy-s(12);
@@ -63,4 +66,15 @@ bool ShouldRefreshEndpointName(uint64_t observed,uint64_t published) noexcept{re
 
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept {
     return message == WM_KEYDOWN && key == VK_TAB;
+}
+
+double AudioPeakDbfs(uint16_t magnitude) noexcept {
+    if (magnitude == 0) return -INFINITY;
+    return 20.0 * std::log10(static_cast<double>(magnitude) / 32768.0);
+}
+
+AudioPeakSeverity ClassifyAudioPeak(uint16_t magnitude) noexcept {
+    if (magnitude >= 32768) return AudioPeakSeverity::Clipping;
+    return AudioPeakDbfs(magnitude) >= -3.0 ? AudioPeakSeverity::Warning
+                                            : AudioPeakSeverity::Normal;
 }

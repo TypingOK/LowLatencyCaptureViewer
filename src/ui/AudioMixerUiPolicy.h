@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <optional>
 #include <string_view>
+#include <cstdint>
 
 struct AudioMixerSizePolicy { SIZE minimumClient{}; SIZE defaultClient{}; };
 
@@ -19,7 +20,8 @@ struct AudioMixerLayout {
     RECT inputRect{};
     RECT outputRect{};
     RECT clipRect{};
-    RECT meterRect{};
+    RECT leftPeakRect{};
+    RECT rightPeakRect{};
     RECT diagnosticsRect{};
 };
 
@@ -33,3 +35,6 @@ std::wstring_view AudioMixerThemeActionLabel(AudioMixerTheme theme) noexcept;
 int AudioMixerGainTrackbarPosition(int percent) noexcept;
 bool ShouldRefreshEndpointName(uint64_t observed, uint64_t published) noexcept;
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept;
+double AudioPeakDbfs(uint16_t magnitude) noexcept;
+enum class AudioPeakSeverity { Normal, Warning, Clipping };
+AudioPeakSeverity ClassifyAudioPeak(uint16_t magnitude) noexcept;

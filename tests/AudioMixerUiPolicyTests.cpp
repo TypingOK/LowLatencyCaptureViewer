@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 
 namespace {
 
@@ -23,19 +24,21 @@ int wmain() {
     REQUIRE(!ShouldShowAudioOnlyHelp(RunMode::AudioOnly, 1, 1));
 
     const auto collapsedSize = CalculateAudioMixerSizePolicy(false, 96);
-    REQUIRE(collapsedSize.minimumClient.cx == 720 && collapsedSize.minimumClient.cy == 440);
+    REQUIRE(collapsedSize.minimumClient.cx == 720 && collapsedSize.minimumClient.cy == 340);
     const auto collapsed = CalculateAudioMixerLayout(false, 96, collapsedSize.minimumClient);
     REQUIRE(collapsed.connectionRect.bottom <= collapsed.inputRect.top);
     REQUIRE(collapsed.inputRect.bottom <= collapsed.outputRect.top);
-    REQUIRE(collapsed.outputRect.bottom <= collapsed.meterRect.top);
-    REQUIRE(collapsed.clipRect.bottom <= collapsed.meterRect.top);
+    REQUIRE(collapsed.outputRect.bottom <= collapsed.leftPeakRect.top);
+    REQUIRE(collapsed.clipRect.bottom <= collapsed.leftPeakRect.top);
+    REQUIRE(collapsed.leftPeakRect.right <= collapsed.rightPeakRect.left);
     for(int i=0;i<3;++i){REQUIRE(collapsed.gainSliderRects[i].right<=collapsed.gainEditRects[i].left);REQUIRE(collapsed.gainPercentRects[i].right<=collapsed.muteRect.left);}
     REQUIRE(IsRectEmpty(&collapsed.diagnosticsRect));
     const auto expandedSize = CalculateAudioMixerSizePolicy(true, 144);
-    REQUIRE(expandedSize.minimumClient.cx == 1080 && expandedSize.minimumClient.cy == 900);
+    REQUIRE(expandedSize.minimumClient.cx == 1080 && expandedSize.minimumClient.cy == 795);
     const auto expanded = CalculateAudioMixerLayout(true, 144, expandedSize.minimumClient);
     for(int i=0;i<3;++i){REQUIRE(expanded.gainSliderRects[i].right<=expanded.gainEditRects[i].left);REQUIRE(expanded.gainPercentRects[i].right<=expanded.muteRect.left);}
     REQUIRE(expanded.diagnosticsRect.bottom <= expandedSize.minimumClient.cy);
+    REQUIRE(expanded.leftPeakRect.bottom <= expanded.diagnosticsRect.top);
     const auto large = CalculateAudioMixerLayout(false, 96, {1000, 700});
     REQUIRE(IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_TAB));
     REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYUP, VK_TAB));
@@ -55,6 +58,13 @@ int wmain() {
     REQUIRE(AudioMixerGainTrackbarPosition(137) == 137);
     REQUIRE(!ShouldRefreshEndpointName(7,7));
     REQUIRE(ShouldRefreshEndpointName(7,8));
+    REQUIRE(std::isinf(AudioPeakDbfs(0)) && AudioPeakDbfs(0) < 0.0);
+    REQUIRE(std::abs(AudioPeakDbfs(32768)) < 0.0001);
+    REQUIRE(std::abs(AudioPeakDbfs(16384) + 6.0206) < 0.001);
+    REQUIRE(ClassifyAudioPeak(0) == AudioPeakSeverity::Normal);
+    REQUIRE(ClassifyAudioPeak(22000) == AudioPeakSeverity::Normal);
+    REQUIRE(ClassifyAudioPeak(24000) == AudioPeakSeverity::Warning);
+    REQUIRE(ClassifyAudioPeak(32768) == AudioPeakSeverity::Clipping);
 
     REQUIRE(PeakMagnitude(0) == 0);
     REQUIRE(PeakMagnitude(-1234) == 1234);
