@@ -576,7 +576,7 @@ static int RelativeScaleForMonitor(HMONITOR monitor) {
 // The callback copies only the delivered PCM packet and never blocks capture.
 // -----------------------------------------------------------------------------
 
-static PcmRingBuffer g_ring(kRingFrames, kChannels, g_audioRingFrames,
+static PcmRingBuffer g_ring(kRingFrames, g_audioRingFrames,
                             g_audioOverrunFrames, g_audioLastOverrunMs);
 static std::atomic<uint64_t> g_underruns{0};
 
@@ -5503,7 +5503,7 @@ static std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
 
     const uint64_t underrunEvents =
         g_underruns.load(std::memory_order_relaxed);
-    const uint64_t overrunEvents = g_ring.overruns();
+    const uint64_t overrunEvents = g_ring.Overruns();
     const uint64_t underrunFrames =
         g_audioUnderrunFrames.load(std::memory_order_acquire);
     const uint64_t overrunFrames =
@@ -6287,7 +6287,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
             static_cast<unsigned long long>(
                 g_audioUnderrunFrames.load(std::memory_order_acquire)),
             static_cast<unsigned long long>(
-                g_ring.overruns()),
+                g_ring.Overruns()),
             static_cast<unsigned long long>(
                 g_audioOverrunFrames.load(std::memory_order_acquire)));
         fwprintf(stderr, L"[smoke-overlay] rendered=%llu same-swapchain=%s\n",
