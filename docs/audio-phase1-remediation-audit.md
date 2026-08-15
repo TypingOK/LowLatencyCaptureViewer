@@ -1,47 +1,78 @@
-# Audio Phase 1 Real-Time Safety Audit
+# Audio Phase 1 real-time safety audit
 
 Audit base: `0df31b5`
-Audit implementation: current working tree after the final remediation pass
 
-## Playback topology
+This is a source-level audit. It does not claim hardware latency results; those
+require the user-operated measurement planned for Task 9.
 
-- Playback `PcmRingBuffer` owner: `src/app/ApplicationState.h` (`ApplicationState::ring`). There is one application playback ring.
-- Producer: `src/capture/AudioCaptureCallback.cpp` calls `ring_.Push` once after optional spectrum observation.
-- Consumers: `src/audio/WasapiRenderer.cpp` calls exactly one of `PcmRingBuffer::Pop` or `DriftResampler::Render` for each writable WASAPI packet.
-- Output copy: `WasapiRenderer.cpp` retains one `memcpy` from the endpoint-initialized `temp` buffer to the WASAPI buffer. Mixer processing mutates `temp` in place and adds no PCM packet copy or queue.
+## Playback topology and steady-state cost
 
-## Real-time bodies
+- There is one application playback `PcmRingBuffer`, owned by
+  `ApplicationState::ring` (`src/app/ApplicationState.h`).
+- The capture producer performs one unconditional `ring_.Push` per accepted PCM
+  sample (`src/capture/AudioCaptureCallback.cpp:50`). Spectrum observation is a
+  lossy side tap before that push; a failed atomic publication drops diagnostics
+  instead of retrying.
+- The WASAPI consumer uses `PcmRingBuffer::Pop` directly, or the existing
+  `DriftResampler::Render` path (`src/audio/PcmRingBuffer.cpp:65`,
+  `src/audio/DriftResampler.cpp:42`). No second PCM queue or full-packet copy was
+  introduced.
+- The render wait is still endpoint-event driven with a 100 ms maintenance
+  timeout (`src/audio/WasapiRenderer.cpp:275`). The timeout detects endpoint
+  changes; it is not an added packet delay because the audio event wakes the wait
+  immediately.
+- FFT work remains outside both real-time paths. `CalculateSpectrumBars` is only
+  implemented in `src/audio/SpectrumAnalyzer.cpp:63` and is not called by the
+  capture callback or WASAPI renderer.
 
-- `AudioCaptureCallback::SampleCB` has no Logger call, `WaitFor*`, FFT call, `std::vector`, allocation expression, or mutex acquisition. Spectrum observation is a lossy fixed atomic sample store; ring push remains unconditional.
-- The normal `WasapiRenderer` event wake remains `WaitForMultipleObjects(..., 100)`. `temp` is allocated once after endpoint buffer creation, before the render loop. The loop loads one mixer snapshot, performs fixed arithmetic and uses one relaxed clipped-frame increment when clipping occurs.
-- `CalculateSpectrumBars` is only defined in `SpectrumAnalyzer.cpp`; neither callback nor WASAPI renderer calls it. It uses fixed 1024-element arrays and executes on the future UI diagnostic consumer.
-- Logger calls remain initialization/error-path behavior. No Logger call is introduced in the callback, ring, drift resampler, or render packet body.
+## Audio-only graph and lifetime
 
-## Video and audio-only boundary
+- `src/capture/AudioOnlyCaptureGraph.cpp` builds the DirectShow audio path only;
+  it has no video pin, D3D11, DXGI, decoder, swapchain, preview, or HWND
+  dependency.
+- `PcmAudioBranch` accepts an exact enumerated 48 kHz, 16-bit, stereo legacy PCM
+  or `WAVE_FORMAT_EXTENSIBLE` PCM type and passes that same type to
+  `SetMediaType` and source `ConnectDirect`
+  (`src/capture/PcmAudioBranch.cpp:31-48`). Intelligent Connect is not used.
+- Reset order is callback detach, graph-reference release, then callback release
+  (`src/capture/PcmAudioBranch.cpp:50-53`). `Reset` is idempotent and the
+  destructor calls it.
 
-- `AudioOnlyCaptureGraph.cpp` creates only DirectShow audio filter graph components and `PcmAudioBranch`; it has no video pin, video callback, decoder, D3D11, DXGI, Media Foundation decoder, swapchain, preview or HWND dependency.
-- `AudioOnlyCaptureLinkTests` compiles and links the audio-only graph, PCM branch, DirectShow helpers, PCM ring, spectrum tap and diagnostics logger without video/D3D implementation sources or graphics libraries.
-- Audio-only cleanup attempts graph stop, detaches the callback, releases branch graph references, destroys `CaptureGraph`, releases the callback object and local source/pin references, then calls `CoUninitialize`.
-- `PcmAudioBranch` enumerates the source pin for exact 48 kHz, 16-bit stereo PCM and uses `ConnectDirect`; Intelligent Connect cannot insert a hidden input resampler.
+## Diagnostics and logging boundaries
 
-## Diagnostics and ownership
+- Latency reset requests use a fixed in-object mailbox; no reset-node allocation
+  occurs. Snapshot publication is rate-limited while the per-packet check uses
+  cheap atomic loads (`src/audio/AudioLatencyStats.cpp`).
+- Saved-log formatting, allocation, rotation, pruning, writes, and flushes occur
+  only through `Logger`; no logger call exists in the capture callback, PCM ring,
+  drift resampler, or WASAPI packet body.
+- Managed-file pruning is restricted to
+  `LowLatencyCapture_YYYYMMDD_HHMMSS(_partNN).log`
+  (`src/diagnostics/Logger.cpp:34-42,181`). Unrelated files are excluded.
+- `LoggerTests` covers disabled logging, concurrent `Open`, collision creation,
+  rotation size/count/total limits, oversized records, `maxFiles=0`, age pruning,
+  an obstructed log directory, null HRESULT context, and managed-name filtering
+  (`tests/LoggerTests.cpp:115-233`). OS-level post-open disk-full/write/flush
+  failure injection is not automated; production code disables only the saved
+  sink on those failures and leaves the caller's output path running.
 
-- `ApplicationState` owns `AudioMixControls`, `audioClippedFrames` and `AudioLatencyStats`; `AudioRuntimeContext` passes required references to WASAPI.
-- WASAPI resets latency statistics after successful `IAudioClient::Start`, including endpoint reopen. The stats writer is the render thread; UI reads atomically published snapshots and submits resets as requests.
-- Spectrum tap samples are independent of playback PCM. A single lock-free 64-bit atomic commits each sequence tag together with its PCM sample. Enable state and sequence reservation share one atomic state, so disable/re-enable cannot admit a reservation from the previous epoch. The UI discards changed or overwritten windows without waiting.
-- Both combined and audio-only graphs stop best-effort, detach callbacks, destroy graph-owned filter references, destroy the graph, and only then release callback objects and their referenced state.
-- Logger pruning accepts only timestamped `LowLatencyCapture_YYYYMMDD_HHMMSS(_partNN).log` names, so unrelated log files are excluded.
+## Automated coverage and limits
 
-## Automated verification
+- Fresh/empty INI defaults and full settings round-trip are checked in
+  `SettingsRoundTripTests` (`tests/SettingsRoundTrip.cpp:119-162`).
+- Latency reset publication is exercised with reset writers concurrent with the
+  observation and snapshot threads (`tests/AudioLatencyStatsTests.cpp:5`).
+- PCM format tests cover legacy PCM, valid extensible PCM, float subtype,
+  undersized extensible metadata, a real six-channel layout, wrong rate and wrong
+  channel count (`tests/PcmAudioBranchTests.cpp:14-22`). A real COM graph test
+  exercises partial construction failure plus repeated cleanup
+  (`tests/PcmAudioBranchTests.cpp:23-39`). It does not inject every individual COM
+  call failure or race an in-flight hardware callback; those remain hardware or
+  fault-injection test gaps and are not claimed as covered.
+- The test suite currently contains 14 registered Release tests. The verification
+  gate is `tools/verify-refactor.ps1 -SkipConfigure`, followed by CTest with
+  `--output-on-failure`.
 
-Fresh configure, Release build and CTest against the new `build-audio-tasks1-6-final` directory completed after the final remediation pass:
-
-```text
-14/14 tests passed
-SettingsRoundTripTests, LoggerTests, DeviceEnumeratorTests, AudioBufferTests,
-AudioMixerTests, SpectrumAnalyzerTests, AudioLatencyStatsTests,
-CaptureModePolicyTests, AudioOnlyCaptureLinkTests, PcmAudioBranchTests, LatestVideoFrameTests,
-WindowSizingTests, OutputLayoutTests, ApplicationTests
-```
-
-Hardware latency measurement remains a later user-operated Task 9 activity; this audit makes no end-to-end latency claim.
+The source audit establishes that the feature adds no queue, blocking wait, file
+I/O, FFT, or unbounded retry to the audio callback, and no extra playback PCM
+copy. It deliberately makes no numeric end-to-end latency claim.

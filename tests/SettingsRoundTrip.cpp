@@ -114,6 +114,18 @@ int wmain() {
     REQUIRE(GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
     REQUIRE(GetFileAttributesW(collisionProbe.Path().c_str()) != INVALID_FILE_ATTRIBUTES);
 
+    // A legacy/fresh install has an empty INI.  Its defaults must preserve the
+    // existing video+audio behavior while initializing the new mixer controls.
+    const AppSettings fresh = LoadSettingsFrom(path);
+    REQUIRE(fresh.runMode == RunMode::VideoAndAudio);
+    REQUIRE(fresh.audioOnlyHelpVersionSeen == 0);
+    REQUIRE(fresh.volumePercent == 100);
+    REQUIRE(fresh.leftVolumePercent == 100);
+    REQUIRE(fresh.rightVolumePercent == 100);
+    REQUIRE(fresh.channelMode == AudioChannelMode::Stereo);
+    REQUIRE(!fresh.audioMuted);
+    REQUIRE(!fresh.saveLog);
+
     REQUIRE(SaveSettingsTo(expected, path));
     const AppSettings actual = LoadSettingsFrom(path);
     AssertEqual(actual, expected);

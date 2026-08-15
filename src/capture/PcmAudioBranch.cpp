@@ -26,7 +26,7 @@ bool IsExactCapturePcmMediaType(const AM_MEDIA_TYPE& type) noexcept {
     const auto& wave=*reinterpret_cast<const WAVEFORMATEX*>(type.pbFormat);
     if(wave.nChannels!=kChannels||wave.nSamplesPerSec!=kSampleRate||wave.wBitsPerSample!=kBitsPerSample||wave.nBlockAlign!=4||wave.nAvgBytesPerSec!=kSampleRate*4)return false;
     if(wave.wFormatTag==WAVE_FORMAT_PCM)return true;
-    if(wave.wFormatTag!=WAVE_FORMAT_EXTENSIBLE||type.cbFormat<sizeof(WAVEFORMATEXTENSIBLE))return false;
+    if(wave.wFormatTag!=WAVE_FORMAT_EXTENSIBLE||wave.cbSize<sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX)||type.cbFormat<sizeof(WAVEFORMATEXTENSIBLE))return false;
     const auto& extensible=*reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(type.pbFormat);
     return extensible.SubFormat==KSDATAFORMAT_SUBTYPE_PCM&&extensible.Samples.wValidBitsPerSample==kBitsPerSample&&extensible.dwChannelMask==KSAUDIO_SPEAKER_STEREO;
 }

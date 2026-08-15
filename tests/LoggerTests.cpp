@@ -99,6 +99,13 @@ uint64_t TotalBytes(const std::vector<std::filesystem::path>& files) {
     return total;
 }
 
+void WriteFile(const std::filesystem::path& path, const char* text) {
+    FILE* file = nullptr;
+    REQUIRE(_wfopen_s(&file, path.c_str(), L"wb") == 0 && file);
+    REQUIRE(std::fputs(text, file) >= 0);
+    REQUIRE(std::fclose(file) == 0);
+}
+
 }  // namespace
 
 int wmain() {
@@ -187,12 +194,36 @@ int wmain() {
     REQUIRE(oversized.Print(oversizedSink,L"%0200d",1)>=0); oversized.Close(); std::fclose(oversizedSink);
     REQUIRE(TotalBytes(LogFiles(localAppData.LogDirectory())) == beforeOversized);
 
+    std::error_code fsError;
     LoggerLimits impossible{}; impossible.maxFiles = 0;
+    std::filesystem::remove_all(localAppData.LogDirectory(),fsError);
+    REQUIRE(!fsError);
+    std::filesystem::create_directories(localAppData.LogDirectory(),fsError);
+    REQUIRE(!fsError);
+    const auto managed = localAppData.LogDirectory() / L"LowLatencyCapture_20000101_000000.log";
+    const auto unrelated = localAppData.LogDirectory() / L"user-notes.log";
+    WriteFile(managed,"managed");
+    WriteFile(unrelated,"unrelated");
     Logger disabledByLimit(impossible);
     REQUIRE(!disabledByLimit.Open(true));
-    REQUIRE(LogFiles(localAppData.LogDirectory()).size() <= limits.maxFiles);
+    REQUIRE(!std::filesystem::exists(managed));
+    REQUIRE(std::filesystem::exists(unrelated));
 
-    std::error_code fsError;
+    std::filesystem::remove_all(localAppData.LogDirectory(),fsError);
+    REQUIRE(!fsError);
+    std::filesystem::create_directories(localAppData.LogDirectory(),fsError);
+    REQUIRE(!fsError);
+    const auto expired = localAppData.LogDirectory() / L"LowLatencyCapture_20000101_000001.log";
+    WriteFile(expired,"expired");
+    std::filesystem::last_write_time(
+        expired, std::filesystem::file_time_type::clock::now() -
+                     std::chrono::hours(24 * 30), fsError);
+    REQUIRE(!fsError);
+    Logger agePruner;
+    REQUIRE(agePruner.Open(true));
+    agePruner.Close();
+    REQUIRE(!std::filesystem::exists(expired));
+
     std::filesystem::remove_all(localAppData.LogDirectory(),fsError); REQUIRE(!fsError);
     std::filesystem::create_directories(localAppData.LogDirectory().parent_path(),fsError); REQUIRE(!fsError);
     FILE* obstruction=nullptr; REQUIRE(_wfopen_s(&obstruction,localAppData.LogDirectory().c_str(),L"wb")==0&&obstruction); std::fclose(obstruction);
