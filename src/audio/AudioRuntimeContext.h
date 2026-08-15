@@ -4,6 +4,7 @@
 #include <cstdint>
 
 class AudioLatencyStats;
+class AudioMixControls;
 
 struct AudioRuntimeContext {
     PcmRingBuffer& ring;
@@ -25,5 +26,7 @@ struct AudioRuntimeContext {
     std::atomic<uint64_t>& underruns;
     std::atomic<uint64_t>& trackingStartMs;
     std::atomic<uint64_t>& overlayGeneration;
-    AudioLatencyStats* latencyStats = nullptr;
+    AudioLatencyStats& latencyStats;
+    AudioMixControls& mixControls;
+    std::atomic<uint64_t>& clippedFrames;
 };

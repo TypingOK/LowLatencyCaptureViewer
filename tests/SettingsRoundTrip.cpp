@@ -132,5 +132,13 @@ int wmain() {
     REQUIRE(WritePrivateProfileStringW(L"Video", L"PixelFormat", L"MP4V", path.c_str()) != 0);
     REQUIRE(LoadSettingsFrom(path).pixelFormat == VideoPixelFormat::Auto);
 
+    REQUIRE(WritePrivateProfileStringW(L"Audio", L"LeftVolume", L"abc", path.c_str()) != 0);
+    REQUIRE(WritePrivateProfileStringW(L"Audio", L"RightVolume", L"", path.c_str()) != 0);
+    REQUIRE(WritePrivateProfileStringW(L"Audio", L"ChannelMode", L"Unknown", path.c_str()) != 0);
+    const AppSettings malformed = LoadSettingsFrom(path);
+    REQUIRE(malformed.leftVolumePercent == 100);
+    REQUIRE(malformed.rightVolumePercent == 100);
+    REQUIRE(malformed.channelMode == AudioChannelMode::Stereo);
+
     return 0;
 }

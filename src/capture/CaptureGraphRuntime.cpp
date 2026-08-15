@@ -4,6 +4,7 @@
 #include "capture/VideoCaptureCallback.h"
 #include "capture/DirectShowHelpers.h"
 #include "capture/DeviceEnumerator.h"
+#include "capture/PcmAudioBranch.h"
 #include "audio/PcmRingBuffer.h"
 #include "diagnostics/Logger.h"
 #include "video/CompressedDecoder.h"
@@ -69,6 +70,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
     IPin* audioGrabberOut = nullptr;
     IPin* audioNullIn = nullptr;
     ISampleGrabberCB* audioCallback = nullptr;
+    PcmAudioBranch pcmAudioBranch;
     AM_MEDIA_TYPE* activeVideoType = nullptr;
     HANDLE frameEvent = nullptr;
     bool initialized = false;
@@ -220,6 +222,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
         SuggestCaptureBuffer(audioPin);
 
         initializationStage = L"build PCM audio sample path";
+#if 0
         hr = CoCreateInstance(CLSID_SampleGrabber, nullptr,
                               CLSCTX_INPROC_SERVER,
                               IID_PPV_ARGS(&audioGrabberFilter));
@@ -273,6 +276,16 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
                                       runtime.audioCaptureAllocatorFrames,
                                       runtime.audioCaptureAllocatorBuffers);
         if (FAILED(hr = graph->Connect(audioGrabberOut, audioNullIn))) break;
+#endif
+        hr = pcmAudioBranch.Connect(*graph, *audioPin,
+            {runtime.ring,
+             {runtime.audioCapturePacketFrames, runtime.audioCaptureIntervalUs,
+              runtime.audioCaptureIntervalTotalUs, runtime.audioCaptureCallbacks,
+              runtime.audioCaptureFrames, runtime.audioMonitorStartMs,
+              runtime.audioLastCaptureCallbackMs},
+             runtime.audioTrackingStartMs, nullptr,
+             runtime.audioCaptureAllocatorFrames, runtime.audioCaptureAllocatorBuffers});
+        if (FAILED(hr)) break;
 
         initializationStage = L"connect and start capture graph";
         hr = control->Run();
@@ -447,6 +460,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
             LogFilterPins(audioCapture, L"separate capture audio filter");
         }
     }
+    pcmAudioBranch.Reset();
     if (audioGrabber) audioGrabber->SetCallback(nullptr, 0);
     if (audioCallback) audioCallback->Release();
     if (grabber) grabber->SetCallback(nullptr, 0);

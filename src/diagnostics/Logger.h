@@ -6,12 +6,16 @@
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 struct LoggerLimits {
     uint64_t maxPartBytes = 2ull * 1024 * 1024;
     size_t maxFiles = 5;
+    uint64_t maxTotalBytes = 10ull * 1024 * 1024;
     int maxAgeDays = 7;
 };
+
+bool IsManagedLogFileName(std::wstring_view name) noexcept;
 
 class Logger {
 public:

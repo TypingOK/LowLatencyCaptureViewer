@@ -989,6 +989,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine,
         g_app.audioUnderrunFrames, g_app.audioOverrunFrames, g_app.audioLastUnderrunMs,
         g_app.audioLatePacketUnderruns, g_app.audioResamplerUnderruns,
         g_app.defaultAudioEndpointGeneration, g_app.underruns,
+        g_app.audioMixControls, g_app.audioClippedFrames, g_app.audioLatencyStats,
         g_app.activeWasapiRenderer, g_app.videoHost, g_app.viewerWindow,
         g_app.fullscreen, g_app.outputConfigurationGeneration, g_app.transientHudContent};
     return RunApplication(hInst, commandLine, show, runtime);

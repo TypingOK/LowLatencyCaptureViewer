@@ -66,10 +66,15 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         runtime.audioUnderrunFrames, runtime.audioLastUnderrunMs,
         runtime.capture.audioLastCaptureCallbackMs, runtime.audioLatePacketUnderruns,
         runtime.audioResamplerUnderruns, runtime.defaultAudioEndpointGeneration,
-        runtime.underruns, runtime.capture.audioTrackingStartMs, runtime.capture.overlayGeneration});
+        runtime.underruns, runtime.capture.audioTrackingStartMs, runtime.capture.overlayGeneration,
+        runtime.audioLatencyStats, runtime.audioMixControls,
+        runtime.audioClippedFrames});
     ActiveWasapiRendererScope activeRendererScope(
         runtime.activeWasapiRenderer, wasapiRenderer);
     runtime.capture.volumePercent.store(runtime.capture.settings.volumePercent, std::memory_order_release);
+    runtime.audioMixControls.Set({runtime.capture.settings.volumePercent,
+        runtime.capture.settings.leftVolumePercent, runtime.capture.settings.rightVolumePercent,
+        runtime.capture.settings.channelMode, runtime.capture.settings.audioMuted});
     const LaunchOptions launchOptions = ParseLaunchOptions(commandLine);
     const bool smokeTest = launchOptions.smokeTest;
     const bool longSmokeTest = launchOptions.longSmokeTest;

@@ -23,4 +23,8 @@ private:
     std::atomic<bool> muted_{false};
 };
 
-void MixStereoFrame(int16_t& left, int16_t& right, const AudioMixSnapshot& controls);
+struct AudioMixFrameResult { int16_t left; int16_t right; bool clipped; };
+bool RequiresChannelMix(const AudioMixSnapshot& controls) noexcept;
+AudioMixFrameResult MixStereoFrame(int16_t left, int16_t right,
+                                   const AudioMixSnapshot& controls,
+                                   double masterGain) noexcept;

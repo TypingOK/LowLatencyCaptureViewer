@@ -4,6 +4,7 @@
 #include "audio/DefaultEndpointWatcher.h"
 #include "audio/DriftResampler.h"
 #include "audio/AudioLatencyStats.h"
+#include "audio/AudioMixer.h"
 #include "diagnostics/Logger.h"
 #include <audioclient.h>
 #include <avrt.h>
@@ -239,6 +240,7 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
 
         hr = client->Start();
         if (FAILED(hr)) { LogHr(L"IAudioClient::Start", hr); break; }
+        context_.latencyStats.RequestReset(GetTickCount64(), 2000);
 
         fwprintf(stderr, L"[audio] WASAPI %s render running.\n",
                   exclusive ? L"exclusive" : L"shared");
@@ -279,7 +281,7 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
             if (FAILED(client->GetCurrentPadding(&padding))) continue;
             context_.wasapiPaddingFrames.store(padding,
                                              std::memory_order_release);
-            if (context_.latencyStats) context_.latencyStats->Observe(
+            context_.latencyStats.Observe(
                 context_.ringFrames.load(std::memory_order_acquire),
                 context_.resamplerFrames.load(std::memory_order_acquire), padding,
                 GetTickCount64());
@@ -349,27 +351,31 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
                 context_.resamplePpm.store(0, std::memory_order_release);
                 context_.resamplerFrames.store(0, std::memory_order_release);
             }
+            const AudioMixSnapshot mixControls = context_.mixControls.Load();
+            const bool channelMix = RequiresChannelMix(mixControls);
             const double targetVolumeGain = TargetVolumeGain();
-            if (got && (currentVolumeGain != 1.0 ||
-                        targetVolumeGain != 1.0)) {
+            uint64_t clipped = 0;
+            if (got && (currentVolumeGain != 1.0 || targetVolumeGain != 1.0 || channelMix)) {
                 const double gainStep =
                     (targetVolumeGain - currentVolumeGain) /
                     static_cast<double>(got);
                 double gain = currentVolumeGain;
                 for (size_t frame = 0; frame < got; ++frame) {
                     gain += gainStep;
-                    for (int channel = 0; channel < kChannels; ++channel) {
-                        const size_t index =
-                            frame * kChannels +
-                            static_cast<size_t>(channel);
-                        const long scaled = std::lround(
-                            static_cast<double>(temp[index]) * gain);
-                        temp[index] = static_cast<int16_t>(std::clamp(
-                            scaled, static_cast<long>(INT16_MIN),
-                            static_cast<long>(INT16_MAX)));
+                    const size_t index = frame * kChannels;
+                    if (channelMix) {
+                        const auto mixed = MixStereoFrame(temp[index], temp[index + 1], mixControls, gain);
+                        temp[index] = mixed.left; temp[index + 1] = mixed.right;
+                        clipped += mixed.clipped ? 1 : 0;
+                    } else {
+                        for (int channel = 0; channel < kChannels; ++channel) {
+                            const long scaled = std::lround(static_cast<double>(temp[index + channel]) * gain);
+                            temp[index + channel] = static_cast<int16_t>(std::clamp(scaled, static_cast<long>(INT16_MIN), static_cast<long>(INT16_MAX)));
+                        }
                     }
                 }
             }
+            if (clipped) context_.clippedFrames.fetch_add(clipped, std::memory_order_relaxed);
             currentVolumeGain = targetVolumeGain;
             if (got) memcpy(out, temp.data(), got * wf.nBlockAlign);
             if (got < writable) {

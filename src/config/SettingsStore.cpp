@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cwchar>
 
 namespace {
@@ -17,6 +18,15 @@ void ReadIni(const std::wstring& path, const wchar_t* section,
 }
 
 bool IsOne(const wchar_t* value) { return wcstol(value, nullptr, 10) != 0; }
+
+int ReadBoundedInt(const wchar_t* value, int fallback, int minimum, int maximum) {
+    if (!value || !*value) return fallback;
+    wchar_t* end = nullptr;
+    errno = 0;
+    const long parsed = wcstol(value, &end, 10);
+    if (errno == ERANGE || end == value || *end != L'\0') return fallback;
+    return std::clamp(static_cast<int>(parsed), minimum, maximum);
+}
 
 const VideoPresetInfo& VideoPresetInfoFor(VideoPreset preset) {
     for (const auto& info : kVideoPresets) {
@@ -117,8 +127,8 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
         settings.allowVolumeBoost ? kMaximumVolumePercent : 100);
     settings.volumePercent = std::clamp(((loadedVolume + 2) / 5) * 5, 0,
         settings.allowVolumeBoost ? kMaximumVolumePercent : 100);
-    settings.leftVolumePercent = std::clamp(static_cast<int>(wcstol(leftVolume, nullptr, 10)), 0, kMaximumVolumePercent);
-    settings.rightVolumePercent = std::clamp(static_cast<int>(wcstol(rightVolume, nullptr, 10)), 0, kMaximumVolumePercent);
+    settings.leftVolumePercent = ReadBoundedInt(leftVolume, 100, 0, kMaximumVolumePercent);
+    settings.rightVolumePercent = ReadBoundedInt(rightVolume, 100, 0, kMaximumVolumePercent);
     settings.channelMode = _wcsicmp(channelMode, L"Mono") == 0 ? AudioChannelMode::Mono :
         _wcsicmp(channelMode, L"LeftToBoth") == 0 ? AudioChannelMode::LeftToBoth :
         _wcsicmp(channelMode, L"RightToBoth") == 0 ? AudioChannelMode::RightToBoth :

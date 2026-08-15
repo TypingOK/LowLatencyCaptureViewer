@@ -15,6 +15,19 @@ Logger& DefaultLogger() {
     return logger;
 }
 
+bool IsDigits(std::wstring_view value) {
+    return !value.empty() && std::all_of(value.begin(), value.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+}
+
+}
+
+bool IsManagedLogFileName(std::wstring_view name) noexcept {
+    constexpr std::wstring_view prefix = L"LowLatencyCapture_";
+    if (!name.starts_with(prefix) || !name.ends_with(L".log")) return false;
+    const std::wstring_view body = name.substr(prefix.size(), name.size() - prefix.size() - 4);
+    if (body.size() == 15 && body[8] == L'_' && IsDigits(body.substr(0, 8)) && IsDigits(body.substr(9, 6))) return true;
+    const size_t part = body.find(L"_part");
+    return part == 15 && body[8] == L'_' && IsDigits(body.substr(0, 8)) && IsDigits(body.substr(9, 6)) && IsDigits(body.substr(20));
 }
 
 Logger::~Logger() {
@@ -82,6 +95,7 @@ bool Logger::Open(bool enabled) {
     EnsureUserDataDirectory();
     directory_ = LogDirectory();
     CreateDirectoryW(directory_.c_str(), nullptr);
+    PruneLocked();
     SYSTEMTIME time{};
     GetLocalTime(&time);
     wchar_t stem[80]{};
@@ -124,13 +138,16 @@ void Logger::PruneLocked() {
     for (const auto& entry : fs::directory_iterator(directory_, error)) {
         if (error || !entry.is_regular_file(error)) continue;
         const std::wstring name = entry.path().filename().wstring();
-        if (name.rfind(L"LowLatencyCapture_", 0) != 0 || entry.path().extension() != L".log") continue;
+        if (!IsManagedLogFileName(name)) continue;
         const auto time = entry.last_write_time(error);
         if (!error && time < cutoff) { fs::remove(entry.path(), error); continue; }
         if (!error) files.push_back({entry.path(), time});
     }
     std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return a.time < b.time; });
-    while (files.size() > limits_.maxFiles) {
+    uint64_t total = 0;
+    for (const auto& file : files) total += static_cast<uint64_t>(fs::file_size(file.path, error));
+    while (!files.empty() && (files.size() > limits_.maxFiles || total > limits_.maxTotalBytes)) {
+        total -= static_cast<uint64_t>(fs::file_size(files.front().path, error));
         fs::remove(files.front().path, error);
         files.erase(files.begin());
     }

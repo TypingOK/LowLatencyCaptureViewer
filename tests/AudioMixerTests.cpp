@@ -1,5 +1,20 @@
 #include "audio/AudioMixer.h"
-#include <cstdio>
 #include <cstdlib>
 void Require(bool value) { if (!value) std::abort(); }
-int wmain() { int16_t l=1000,r=2000; MixStereoFrame(l,r,{100,200,50,AudioChannelMode::Swap,false}); Require(l==4000 && r==500); MixStereoFrame(l,r,{100,100,100,AudioChannelMode::Stereo,true}); Require(l==0 && r==0); return 0; }
+int wmain() {
+    const auto stereo = MixStereoFrame(1000, -2000, {}, 1.0);
+    Require(stereo.left == 1000 && stereo.right == -2000 && !stereo.clipped);
+    Require(MixStereoFrame(1000, 3000, {100,100,100,AudioChannelMode::Mono,false}, 1.0).left == 2000);
+    Require(MixStereoFrame(1000, 3000, {100,100,100,AudioChannelMode::LeftToBoth,false}, 1.0).right == 1000);
+    Require(MixStereoFrame(1000, 3000, {100,100,100,AudioChannelMode::RightToBoth,false}, 1.0).left == 3000);
+    Require(MixStereoFrame(1000, 3000, {100,100,100,AudioChannelMode::Swap,false}, 1.0).left == 3000);
+    const auto muted = MixStereoFrame(1000, 3000, {100,100,100,AudioChannelMode::Stereo,true}, 1.0);
+    Require(muted.left == 0 && muted.right == 0);
+    const auto gains = MixStereoFrame(1000, 2000, {100,200,50,AudioChannelMode::Stereo,false}, 1.0);
+    Require(gains.left == 2000 && gains.right == 1000);
+    const auto clipped = MixStereoFrame(30000, -30000, {100,200,200,AudioChannelMode::Stereo,false}, 1.0);
+    Require(clipped.left == 32767 && clipped.right == -32768 && clipped.clipped);
+    Require(!RequiresChannelMix({}));
+    Require(RequiresChannelMix({100,200,100,AudioChannelMode::Stereo,false}));
+    return 0;
+}

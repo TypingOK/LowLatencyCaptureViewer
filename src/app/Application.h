@@ -5,6 +5,8 @@
 
 #include "capture/CaptureGraphRuntime.h"
 #include "ui/ViewerWindowState.h"
+#include "audio/AudioMixer.h"
+#include "audio/AudioLatencyStats.h"
 
 class WasapiRenderer;
 
@@ -39,6 +41,9 @@ struct ApplicationRuntime {
     std::atomic<uint64_t>& audioResamplerUnderruns;
     std::atomic<uint64_t>& defaultAudioEndpointGeneration;
     std::atomic<uint64_t>& underruns;
+    AudioMixControls& audioMixControls;
+    std::atomic<uint64_t>& audioClippedFrames;
+    AudioLatencyStats& audioLatencyStats;
     WasapiRenderer*& activeWasapiRenderer;
     HWND& videoHost;
     ViewerWindowState& viewerWindow;

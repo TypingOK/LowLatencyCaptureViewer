@@ -27,6 +27,7 @@ add_executable(LowLatencyCaptureViewer
     src/capture/CaptureGraph.cpp
     src/capture/CaptureGraphRuntime.cpp
     src/capture/AudioOnlyCaptureGraph.cpp
+    src/capture/PcmAudioBranch.cpp
     src/capture/CaptureModePolicy.cpp
     src/video/LatestVideoFrame.cpp
     src/video/CompressedDecoder.cpp

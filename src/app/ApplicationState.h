@@ -2,6 +2,8 @@
 
 #include "app/AppTypes.h"
 #include "audio/PcmRingBuffer.h"
+#include "audio/AudioMixer.h"
+#include "audio/AudioLatencyStats.h"
 #include "config/AppSettings.h"
 #include "ui/ViewerWindowState.h"
 
@@ -73,4 +75,7 @@ struct ApplicationState {
     PcmRingBuffer ring{24000, audioRingFrames, audioOverrunFrames,
                        audioLastOverrunMs};
     std::atomic<uint64_t> underruns{0};
+    AudioMixControls audioMixControls{};
+    std::atomic<uint64_t> audioClippedFrames{0};
+    AudioLatencyStats audioLatencyStats{};
 };
