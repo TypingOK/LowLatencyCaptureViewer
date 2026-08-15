@@ -595,10 +595,16 @@ static void UpdateRunModeUi(SettingsDialogState* state) {
     }
     SetSettingsControlVisible(state->audioOnlyHelpButton,SettingsModeHelpVisible(audioOnly?RunMode::AudioOnly:RunMode::VideoAndAudio));
     SetSettingsControlVisible(state->captureAudioHelpButton, true);
-    if (!audioOnly) { UpdateVideoCapabilityStatus(state); return; }
     const auto probe=ProbeCompatibleCaptureAudio(SelectedCaptureDeviceId(state),
                                                  SelectedCaptureAudioDeviceId(state));
-    EnableWindow(state->startButton,probe.available?TRUE:FALSE);
+    if (!audioOnly) {
+        UpdateVideoCapabilityStatus(state);
+        const bool videoAvailable = IsWindowEnabled(state->startButton) != FALSE;
+        EnableWindow(state->startButton,
+                     CanStartCapture(videoAvailable, probe.available) ? TRUE : FALSE);
+        return;
+    }
+    EnableWindow(state->startButton,CanStartCapture(true, probe.available)?TRUE:FALSE);
     std::wstring message;
     if (probe.available) {
         message = probe.format.path == CaptureAudioPath::Direct

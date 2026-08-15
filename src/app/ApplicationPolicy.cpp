@@ -6,6 +6,9 @@ StartupSurface StartupSurfaceFor(RunMode mode) noexcept {
 bool RequiresVideoHost(RunMode mode) noexcept {
   return mode == RunMode::VideoAndAudio;
 }
+bool CanStartCapture(bool videoAvailable, bool audioAvailable) noexcept {
+  return videoAvailable && audioAvailable;
+}
 bool ShouldWriteAudioSummary(uint64_t nowMs, uint64_t lastMs) noexcept {
   return lastMs == UINT64_MAX || nowMs - lastMs >= 10000;
 }

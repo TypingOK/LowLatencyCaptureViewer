@@ -63,6 +63,14 @@ ClassifyCaptureAudioMediaType(const AM_MEDIA_TYPE& type) noexcept {
         } else {
             return Reject(CaptureAudioFormatRejection::Encoding);
         }
+        if (extensible.dwChannelMask != 0) {
+            const DWORD expectedMask = wave.nChannels == 1
+                                           ? KSAUDIO_SPEAKER_MONO
+                                           : KSAUDIO_SPEAKER_STEREO;
+            if (extensible.dwChannelMask != expectedMask) {
+                return Reject(CaptureAudioFormatRejection::Channels);
+            }
+        }
         validBits = extensible.Samples.wValidBitsPerSample;
     } else {
         return Reject(CaptureAudioFormatRejection::Encoding);

@@ -141,7 +141,8 @@ v0.15 selection boundary
 - Settings-time IAMStreamConfig probing lists only uncompressed NV12/YUY2 modes
   at the selected resolution and reports the FPS that runtime selection uses.
 - Runtime retains the original one-filter, one-graph design. Experimental cards
-  therefore need video and 48 kHz stereo PCM output pins on the same filter.
+  therefore need video and a supported 48 kHz mono/stereo uncompressed audio
+  output pin on the same filter.
 - NV12 and YUY2 use DXGI_FORMAT_NV12 and DXGI_FORMAT_YUY2 respectively through
   the same three-surface D3D11 upload ring and Video Processor path.
 - Device removal is a terminal capture error. There is no reconnect state machine.
@@ -274,8 +275,9 @@ DirectShow filter's allocator policy.
 Audio-only composition (v1.2.0)
 --------------------------------
 - Settings selects VideoAndAudio or AudioOnly without rewriting saved video or
-  window fields. AudioOnly preflight and runtime share the same effective
-  source selection, named-audio-pin preference, fallback, and exact PCM predicate.
+  window fields. Both modes preflight and runtime share the same effective
+  source selection, named-audio-pin preference, fallback, and 48 kHz compatible
+  audio predicate (16/24/32-bit PCM or 32-bit float; mono/stereo).
 - AudioOnly constructs only the mixer, existing WasapiRenderer, and audio-only
   DirectShow branch. It does not enter viewer/video callback/decoder/D3D11 code.
 - ApplicationState remains the sole owner of the playback PcmRingBuffer. No

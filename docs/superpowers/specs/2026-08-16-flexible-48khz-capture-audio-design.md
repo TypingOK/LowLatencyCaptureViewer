@@ -61,7 +61,8 @@ Grabber with exactly that type, and passes its descriptor to the callback.
 `ProbeExactCapturePcm` is renamed to reflect compatible 48 kHz capture audio
 and calls the same pin and media-type selection helpers. The status result
 contains the selected descriptor and compatibility classification, ensuring the
-settings dialog never enables Start for a type the runtime cannot connect.
+settings dialog in both modes never enables Start for a type the runtime cannot
+connect.
 
 ## Settings UI and help
 

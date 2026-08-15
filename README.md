@@ -35,8 +35,9 @@ No mpv, FFmpeg, third-party codec pack, or companion executable is required.
 - A DirectShow capture-card driver
 - A supported video mode: progressive NV12 or YUY2. MJPEG is available as an
   experimental compressed compatibility mode when exposed by the device.
-- A 48 kHz stereo PCM audio pin on the same capture filter or a separate
-  DirectShow audio-input filter
+- A 48 kHz mono or stereo uncompressed audio pin on the same capture filter or
+  a separate DirectShow audio-input filter. 16-bit stereo PCM is recommended;
+  24/32-bit PCM and 32-bit float use the compatible direct-to-ring conversion.
 - Clock-drift correction is recommended for long sessions when video and audio
   are sourced from separate device filters
 - The x64 release package is self-contained and does not require a separate

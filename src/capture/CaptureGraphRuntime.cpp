@@ -239,7 +239,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
         runtime.videoTearing.store(tearingActive, std::memory_order_release);
         fwprintf(stderr,
                  L"[capture] graph running: video %s · audio %s · %s %dx%d @ %d + "
-                 L"PCM 48k stereo, stride %u, frame bytes %lu, present %s\n",
+                 L"48 kHz compatible audio, stride %u, frame bytes %lu, present %s\n",
                  runtime.activeCaptureDeviceName.c_str(),
                  runtime.activeCaptureAudioDeviceName.c_str(),
                  PixelFormatName(configuredFormat), preset.width,

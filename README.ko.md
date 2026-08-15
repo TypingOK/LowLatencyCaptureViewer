@@ -36,7 +36,9 @@ mpv, FFmpeg, 서드파티 코덱 팩, 별도 실행 파일은 필요하지 않�
 - DirectShow 캡처카드 드라이버
 - progressive NV12 또는 YUY2 영상 모드. 장치가 제공하면 MJPEG를 실험적 압축 호환
   모드로 선택할 수 있습니다.
-- 같은 캡처 필터 또는 별도 DirectShow 오디오 입력 필터의 48 kHz 스테레오 PCM
+- 같은 캡처 필터 또는 별도 DirectShow 오디오 입력 필터의 48 kHz mono/stereo
+  비압축 오디오. 16-bit stereo PCM을 권장하며, 24/32-bit PCM과 32-bit float는
+  재생 링에 직접 기록하는 호환 변환 경로를 사용합니다.
 - 비디오 장치와 별도 오디오 장치를 함께 쓸 경우, 장시간 사용에는 클록 드리프트
   보정 사용을 권장
 - x64 릴리스 패키지는 Visual C++ Redistributable를 별도로 설치하지 않아도

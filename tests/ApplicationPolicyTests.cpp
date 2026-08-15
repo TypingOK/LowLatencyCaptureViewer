@@ -9,6 +9,10 @@ int wmain() {
   Require(StartupSurfaceFor(RunMode::AudioOnly) == StartupSurface::AudioMixer);
   Require(RequiresVideoHost(RunMode::VideoAndAudio));
   Require(!RequiresVideoHost(RunMode::AudioOnly));
+  Require(CanStartCapture(true, true));
+  Require(!CanStartCapture(false, true));
+  Require(!CanStartCapture(true, false));
+  Require(!CanStartCapture(false, false));
   Require(ShouldWriteAudioSummary(0, UINT64_MAX));
   Require(!ShouldWriteAudioSummary(9999, 0));
   Require(ShouldWriteAudioSummary(10000, 0));

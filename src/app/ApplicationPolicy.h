@@ -6,6 +6,7 @@
 enum class StartupSurface { Viewer, AudioMixer };
 StartupSurface StartupSurfaceFor(RunMode mode) noexcept;
 bool RequiresVideoHost(RunMode mode) noexcept;
+bool CanStartCapture(bool videoAvailable, bool audioAvailable) noexcept;
 bool ShouldWriteAudioSummary(uint64_t nowMs, uint64_t lastMs) noexcept;
 struct AudioOnlyWorkerShutdown {
   void *context = nullptr;

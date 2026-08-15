@@ -85,6 +85,42 @@ int wmain() {
     REQUIRE(extensibleResult.supported);
     REQUIRE(extensibleResult.format.validBitsPerSample == 24);
 
+    extensible.dwChannelMask = KSAUDIO_SPEAKER_MONO;
+    const auto mismatchedStereoMask =
+        ClassifyCaptureAudioMediaType(extensibleType);
+    REQUIRE(!mismatchedStereoMask.supported);
+    REQUIRE(mismatchedStereoMask.reason == CaptureAudioFormatRejection::Channels);
+    extensible.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
+
+    extensible.Format.nChannels = 1;
+    extensible.Format.nBlockAlign = 4;
+    extensible.Format.nAvgBytesPerSec = 192000;
+    extensible.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
+    const auto mismatchedMonoMask =
+        ClassifyCaptureAudioMediaType(extensibleType);
+    REQUIRE(!mismatchedMonoMask.supported);
+    REQUIRE(mismatchedMonoMask.reason == CaptureAudioFormatRejection::Channels);
+
+    extensible.Format.nChannels = 2;
+    extensible.Format.nBlockAlign = 8;
+    extensible.Format.nAvgBytesPerSec = 384000;
+    extensible.Samples.wValidBitsPerSample = 32;
+    extensible.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
+    extensible.SubFormat = MEDIASUBTYPE_IEEE_FLOAT;
+    extensibleType.subtype = MEDIASUBTYPE_IEEE_FLOAT;
+    const auto extensibleFloatResult =
+        ClassifyCaptureAudioMediaType(extensibleType);
+    REQUIRE(extensibleFloatResult.supported);
+    REQUIRE(extensibleFloatResult.format.encoding == CaptureAudioEncoding::Float);
+
+    extensibleType.subtype = MEDIASUBTYPE_PCM;
+    extensible.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    extensible.Format.nBlockAlign = 6;
+    const auto malformedExtensible =
+        ClassifyCaptureAudioMediaType(extensibleType);
+    REQUIRE(!malformedExtensible.supported);
+    REQUIRE(malformedExtensible.reason == CaptureAudioFormatRejection::Malformed);
+
     WAVEFORMATEX rate441{};
     const auto rateResult = ClassifyCaptureAudioMediaType(
         MakeLegacy(WAVE_FORMAT_PCM, MEDIASUBTYPE_PCM, 16, 2, 44100, rate441));
