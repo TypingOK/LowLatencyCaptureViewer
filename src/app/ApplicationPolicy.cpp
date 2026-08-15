@@ -6,8 +6,9 @@ StartupSurface StartupSurfaceFor(RunMode mode) noexcept {
 bool RequiresVideoHost(RunMode mode) noexcept {
   return mode == RunMode::VideoAndAudio;
 }
-bool CanStartCapture(bool videoAvailable, bool audioAvailable) noexcept {
-  return videoAvailable && audioAvailable;
+bool CanStartCapture(RunMode mode, bool videoAvailable,
+                     bool /* audioAvailable */) noexcept {
+  return mode == RunMode::AudioOnly || videoAvailable;
 }
 bool ShouldWriteAudioSummary(uint64_t nowMs, uint64_t lastMs) noexcept {
   return lastMs == UINT64_MAX || nowMs - lastMs >= 10000;
@@ -44,6 +45,11 @@ bool SettingsModeHelpVisible(RunMode) noexcept{return true;}
 CaptureAudioRowLayout CalculateCaptureAudioRowLayout(UINT dpi) noexcept {
   const auto s = [dpi](int value) { return MulDiv(value, dpi ? dpi : 96, 96); };
   return {{s(630), s(108), s(895), s(328)}, {s(901), s(108), s(925), s(132)}};
+}
+CaptureAudioWarningLayout CalculateCaptureAudioWarningLayout(UINT dpi) noexcept {
+  const auto s = [dpi](int value) { return MulDiv(value, dpi ? dpi : 96, 96); };
+  return {{s(505), s(140), s(925), s(188)},
+          {s(505), s(278), s(925), s(306)}};
 }
 SettingsWindowBehaviorLayout CalculateSettingsWindowBehaviorLayout(UINT dpi) noexcept {
   const auto s = [dpi](int value) { return MulDiv(value, dpi ? dpi : 96, 96); };

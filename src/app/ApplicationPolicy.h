@@ -6,7 +6,8 @@
 enum class StartupSurface { Viewer, AudioMixer };
 StartupSurface StartupSurfaceFor(RunMode mode) noexcept;
 bool RequiresVideoHost(RunMode mode) noexcept;
-bool CanStartCapture(bool videoAvailable, bool audioAvailable) noexcept;
+bool CanStartCapture(RunMode mode, bool videoAvailable,
+                     bool audioAvailable) noexcept;
 bool ShouldWriteAudioSummary(uint64_t nowMs, uint64_t lastMs) noexcept;
 struct AudioOnlyWorkerShutdown {
   void *context = nullptr;
@@ -23,6 +24,8 @@ SettingsModeRowLayout CalculateSettingsModeRowLayout(UINT dpi) noexcept;
 bool SettingsModeHelpVisible(RunMode) noexcept;
 struct CaptureAudioRowLayout { RECT combo{}; RECT help{}; };
 CaptureAudioRowLayout CalculateCaptureAudioRowLayout(UINT dpi) noexcept;
+struct CaptureAudioWarningLayout { RECT audioOnly{}; RECT videoAndAudio{}; };
+CaptureAudioWarningLayout CalculateCaptureAudioWarningLayout(UINT dpi) noexcept;
 struct SettingsWindowBehaviorLayout {
   RECT relativeWarning{};
   RECT borderless{};

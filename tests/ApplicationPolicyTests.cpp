@@ -9,10 +9,10 @@ int wmain() {
   Require(StartupSurfaceFor(RunMode::AudioOnly) == StartupSurface::AudioMixer);
   Require(RequiresVideoHost(RunMode::VideoAndAudio));
   Require(!RequiresVideoHost(RunMode::AudioOnly));
-  Require(CanStartCapture(true, true));
-  Require(!CanStartCapture(false, true));
-  Require(!CanStartCapture(true, false));
-  Require(!CanStartCapture(false, false));
+  Require(CanStartCapture(RunMode::AudioOnly, false, false));
+  Require(CanStartCapture(RunMode::VideoAndAudio, true, false));
+  Require(!CanStartCapture(RunMode::VideoAndAudio, false, true));
+  Require(!CanStartCapture(RunMode::VideoAndAudio, false, false));
   Require(ShouldWriteAudioSummary(0, UINT64_MAX));
   Require(!ShouldWriteAudioSummary(9999, 0));
   Require(ShouldWriteAudioSummary(10000, 0));
@@ -87,6 +87,13 @@ int wmain() {
     Require(row.combo.right <= row.help.left);
     Require(row.help.right <= MulDiv(950, dpi, 96));
     Require(row.combo.top == row.help.top);
+    const auto warning = CalculateCaptureAudioWarningLayout(dpi);
+    Require(warning.audioOnly.top >= MulDiv(136, dpi, 96));
+    Require(warning.audioOnly.bottom <= MulDiv(196, dpi, 96));
+    Require(warning.audioOnly.left >= MulDiv(505, dpi, 96));
+    Require(warning.audioOnly.right <= MulDiv(925, dpi, 96));
+    Require(warning.videoAndAudio.top >= MulDiv(278, dpi, 96));
+    Require(warning.videoAndAudio.bottom <= MulDiv(310, dpi, 96));
   }
   for (UINT dpi : {96u, 144u}) {
     const auto layout = CalculateSettingsWindowBehaviorLayout(dpi);

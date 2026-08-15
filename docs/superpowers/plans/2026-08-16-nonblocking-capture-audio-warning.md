@@ -103,7 +103,7 @@ struct CaptureAudioWarningLayout { RECT audioOnly{}; RECT videoAndAudio{}; };
 CaptureAudioWarningLayout CalculateCaptureAudioWarningLayout(UINT dpi) noexcept;
 ```
 
-Use `{505, 140, 925, 188}` for Audio Only and `{505, 278, 925, 326}` for
+Use `{505, 140, 925, 188}` for Audio Only and `{505, 278, 925, 306}` for
 Video + Audio. Position `videoCapabilityStatus` from this policy only while
 showing the audio warning; otherwise preserve the existing video status
 position. Create the status static controls without `SS_LEFTNOWORDWRAP` and

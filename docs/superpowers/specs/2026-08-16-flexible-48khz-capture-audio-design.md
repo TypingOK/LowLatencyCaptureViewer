@@ -77,7 +77,8 @@ Its modal help explains:
   small CPU cost;
 - 44.1 kHz is not yet supported because resampling can add latency and can
   reduce audio quality;
-- unsupported or malformed inputs disable Start and display their reason.
+- unsupported or malformed inputs display an advisory warning; Start remains
+  available so the user can try the runtime graph connection.
 
 Audio-only status uses Korean/English localized strings to show either
 `Direct · 48 kHz / 16-bit / stereo PCM (recommended)`, a compatible conversion

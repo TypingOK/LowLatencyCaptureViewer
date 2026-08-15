@@ -53,5 +53,6 @@ struct SettingsDialogState {
     UINT32 selectedSharedPeriodFrames = 0;
     int selectedBufferMs = kRecommendedWasapiBufferMs;
     bool bufferItemsAreSharedFrames = false;
+    bool captureAudioFormatWarning = false;
     bool accepted = false;
 };
