@@ -29,7 +29,7 @@ public:
     bool Open(bool enabled);
     void Close();
     int Print(FILE* stream, const wchar_t* format, ...);
-    void LogHr(const wchar_t* where, HRESULT hr);
+    void LogHr(const wchar_t* where, HRESULT hr) noexcept;
 
 private:
     friend int TeeFwprintf(FILE* stream, const wchar_t* format, ...);
@@ -54,6 +54,6 @@ private:
 
 int TeeFwprintf(FILE* stream, const wchar_t* format, ...);
 std::wstring HrText(HRESULT hr);
-void LogHr(const wchar_t* where, HRESULT hr);
+void LogHr(const wchar_t* where, HRESULT hr) noexcept;
 void OpenSavedLog(bool enabled);
 void CloseSavedLog();

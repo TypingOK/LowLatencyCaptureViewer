@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -103,6 +104,8 @@ uint64_t TotalBytes(const std::vector<std::filesystem::path>& files) {
 int wmain() {
     static_assert(!std::is_copy_constructible_v<Logger>);
     static_assert(!std::is_copy_assignable_v<Logger>);
+    static_assert(noexcept(std::declval<Logger&>().LogHr(L"test",E_FAIL)));
+    static_assert(noexcept(LogHr(L"test",E_FAIL)));
     REQUIRE(IsManagedLogFileName(L"LowLatencyCapture_20260815_123456.log"));
     REQUIRE(IsManagedLogFileName(L"LowLatencyCapture_20260815_123456_part02.log"));
     REQUIRE(!IsManagedLogFileName(L"LowLatencyCapture_notes.log"));

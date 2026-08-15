@@ -47,8 +47,8 @@ Logger::~Logger() {
 }
 
 int Logger::PrintV(FILE* stream, const wchar_t* format, va_list args) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return PrintVLocked(stream, format, args);
+    try { std::lock_guard<std::mutex> lock(mutex_); return PrintVLocked(stream, format, args); }
+    catch (...) { return -1; }
 }
 
 int Logger::PrintLocked(FILE* stream, const wchar_t* format, ...) {
@@ -107,9 +107,15 @@ std::wstring HrText(HRESULT hr) {
     return text;
 }
 
-void Logger::LogHr(const wchar_t* where, HRESULT hr) {
-    Print(stderr, L"%s failed: 0x%08X %s\n", where,
-          static_cast<unsigned>(hr), HrText(hr).c_str());
+void Logger::LogHr(const wchar_t* where, HRESULT hr) noexcept {
+    try {
+        const std::wstring text=HrText(hr);
+        if(Print(stderr,L"%s failed: 0x%08X %s\n",where,
+                 static_cast<unsigned>(hr),text.c_str())>=0)return;
+    } catch (...) {}
+    std::fwprintf(stderr,L"%s failed: 0x%08X\n",
+                 where?where:L"(unknown)",static_cast<unsigned>(hr));
+    std::fflush(stderr);
 }
 
 bool Logger::Open(bool enabled) {
@@ -225,7 +231,7 @@ int TeeFwprintf(FILE* stream, const wchar_t* format, ...) {
     return result;
 }
 
-void LogHr(const wchar_t* where, HRESULT hr) {
+void LogHr(const wchar_t* where, HRESULT hr) noexcept {
     DefaultLogger().LogHr(where, hr);
 }
 
