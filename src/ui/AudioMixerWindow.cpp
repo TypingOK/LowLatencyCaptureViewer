@@ -321,6 +321,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case kSettings:
       s->runtime->restartToSettings.store(true, std::memory_order_release);
+      DestroyWindow(h);
       return 0;
     case kExit:
       DestroyWindow(h);
@@ -377,6 +378,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (s) {
       KillTimer(h, kTimer);
       Enable(*s, false);
+      s->runtime->running.store(false, std::memory_order_release);
+      PostQuitMessage(0);
     }
     return 0;
   case WM_NCDESTROY:

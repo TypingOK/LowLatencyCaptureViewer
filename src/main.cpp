@@ -992,6 +992,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine,
         g_app.audioMixControls, g_app.audioClippedFrames, g_app.audioLatencyStats,
         g_app.audioMeters, g_app.spectrumTap,
         g_app.activeWasapiRenderer, g_app.videoHost, g_app.viewerWindow,
-        g_app.fullscreen, g_app.outputConfigurationGeneration, g_app.transientHudContent};
+        g_app.fullscreen, g_app.outputConfigurationGeneration, g_app.transientHudContent,
+        g_app.audioOnlyStopEvent};
     return RunApplication(hInst, commandLine, show, runtime);
 }

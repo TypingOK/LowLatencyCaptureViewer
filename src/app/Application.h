@@ -9,6 +9,7 @@
 #include "audio/AudioLatencyStats.h"
 #include "audio/AudioMeterState.h"
 #include "audio/SpectrumAnalyzer.h"
+#include "app/ApplicationState.h"
 
 class WasapiRenderer;
 
@@ -55,6 +56,7 @@ struct ApplicationRuntime {
     std::atomic<bool>& fullscreen;
     std::atomic<uint64_t>& outputConfigurationGeneration;
     std::atomic<TransientHudContent>& transientHudContent;
+    OwnedManualResetEvent& audioOnlyStopEvent;
 };
 
 int RunApplication(HINSTANCE instance, PCWSTR commandLine, int show,

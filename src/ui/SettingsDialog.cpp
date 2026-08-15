@@ -3,6 +3,7 @@
 #include "app/AppTypes.h"
 #include "audio/AudioEndpointEnumerator.h"
 #include "capture/DeviceEnumerator.h"
+#include "capture/AudioOnlyCaptureGraph.h"
 #include "config/SettingsStore.h"
 #include "video/VideoFormats.h"
 #include "video/VideoTypes.h"
@@ -72,6 +73,7 @@ constexpr int IDC_SETTINGS_SKIP_STARTUP = 2028;
 constexpr int IDC_SETTINGS_VOLUME_BOOST = 2029;
 constexpr int IDC_SETTINGS_VOLUME_BOOST_HELP = 2030;
 constexpr int IDC_SETTINGS_ADVANCED_TOGGLE = 2031;
+constexpr int IDC_SETTINGS_RUN_MODE = 2032;
 constexpr UINT WM_AUDIOCLIENT3_PROBE_COMPLETE = WM_APP + 73;
 constexpr UINT WM_SETTINGS_TOOLTIP_SHOW = WM_APP + 74;
 constexpr UINT WM_SETTINGS_TOOLTIP_HIDE = WM_APP + 75;
@@ -159,7 +161,9 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
         PlaceSettingsControl(state->languageCombo, 195, 176, 280, 120, dpi);
         PlaceSettingsControl(state->skipStartupCheck, 24, 224, 451, 28, dpi);
         PlaceSettingsControl(state->skipStartupHint, 44, 252, 431, 42, dpi);
-        PlaceSettingsControl(state->advancedToggle, 24, 316, 190, 28, dpi);
+        PlaceSettingsControl(state->runModeLabel, 24, 316, 80, 24, dpi);
+        PlaceSettingsControl(state->runModeCombo, 105, 312, 185, 100, dpi);
+        PlaceSettingsControl(state->advancedToggle, 300, 316, 175, 28, dpi);
         PlaceSettingsControl(state->versionWatermark, 24, 466, 260, 20, dpi);
 
         PlaceSettingsControl(state->presentationLabel, 505, 24, 95, 24, dpi);
@@ -212,7 +216,9 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->languageCombo, 195, 408, 280, 120, dpi);
     PlaceSettingsControl(state->skipStartupCheck, 24, 456, 451, 28, dpi);
     PlaceSettingsControl(state->skipStartupHint, 44, 484, 431, 42, dpi);
-    PlaceSettingsControl(state->advancedToggle, 24, 540, 190, 28, dpi);
+    PlaceSettingsControl(state->runModeLabel, 24, 540, 80, 24, dpi);
+    PlaceSettingsControl(state->runModeCombo, 105, 536, 185, 100, dpi);
+    PlaceSettingsControl(state->advancedToggle, 300, 540, 175, 28, dpi);
     PlaceSettingsControl(state->versionWatermark, 24, 596, 260, 20, dpi);
 
     const bool pixelPerfect = state->pixelCheck &&
@@ -597,6 +603,37 @@ static std::wstring SelectedCaptureAudioDeviceId(
     return state->captureAudioDevices[static_cast<size_t>(index - 1)].id;
 }
 
+static void UpdateVideoCapabilityStatus(SettingsDialogState* state);
+
+static bool AudioOnlySelected(const SettingsDialogState* state) {
+    return state && state->runModeCombo &&
+        SendMessageW(state->runModeCombo, CB_GETCURSEL, 0, 0) == 1;
+}
+
+static void UpdateRunModeUi(SettingsDialogState* state) {
+    if (!state) return;
+    const bool audioOnly = AudioOnlySelected(state);
+    for (HWND control : {state->presentationLabel,state->presentationHelp,
+             state->presentationCombo,state->videoLabel,state->videoCombo,
+             state->pixelFormatLabel,state->pixelFormatCombo,
+             state->frameRateLabel,state->frameRateCombo,state->pixelCheck,
+             state->scalingLabel,state->scalingCombo,state->relativeSizeCheck,
+             state->relativeSizeWarning,state->borderlessCheck,
+             state->windowSnapCheck}) {
+        SetSettingsControlVisible(control,!audioOnly);
+    }
+    if (!audioOnly) { UpdateVideoCapabilityStatus(state); return; }
+    const auto probe=ProbeExactCapturePcm(SelectedCaptureDeviceId(state),
+                                         SelectedCaptureAudioDeviceId(state));
+    EnableWindow(state->startButton,probe.available?TRUE:FALSE);
+    std::wstring message=probe.available
+        ? UI_TEXT(L"오디오 입력 확인됨: 48 kHz / 16-bit / stereo PCM")
+        : UI_TEXT(L"48 kHz / 16-bit / stereo PCM required");
+    if(!probe.deviceName.empty()){message+=L" · ";message+=probe.deviceName;}
+    SetWindowTextW(state->videoCapabilityStatus,message.c_str());
+    SetSettingsControlVisible(state->videoCapabilityStatus,true);
+}
+
 static void UpdateCaptureAudioSelectionUi(SettingsDialogState* state) {
     if (!state || !state->captureAudioDeviceLabel ||
         !state->captureAudioDeviceCombo || !state->captureAudioStatus) {
@@ -855,6 +892,8 @@ static void FinishSettingsDialog(HWND hwnd, SettingsDialogState* state, bool acc
     if (!state) return;
 
     if (accepted) {
+        ActiveSettings().runMode = AudioOnlySelected(state)
+            ? RunMode::AudioOnly : RunMode::VideoAndAudio;
         const VideoPreset previousVideoPreset = ActiveSettings().videoPreset;
         const bool previouslyRelative = ActiveSettings().relativeWindowSize;
         RememberCurrentBufferChoice(state);
@@ -1215,6 +1254,13 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
                 L"저장된 설정으로 바로 실행 · Shift 실행 또는 F2로 설정 열기"),
             WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
             44, 424, 431, 42, hwnd, nullptr, instance, nullptr);
+        state->runModeLabel = makeLabel(UI_TEXT(L"실행 모드"),24,500);
+        state->runModeCombo = CreateWindowExW(
+            0,L"COMBOBOX",nullptr,WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST|WS_TABSTOP,
+            105,496,185,100,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_RUN_MODE)),instance,nullptr);
+        SendMessageW(state->runModeCombo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(UI_TEXT(L"영상 + 오디오")));
+        SendMessageW(state->runModeCombo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(UI_TEXT(L"오디오 전용")));
+        SendMessageW(state->runModeCombo,CB_SETCURSEL,ActiveSettings().runMode==RunMode::AudioOnly?1:0,0);
         state->advancedToggle = CreateWindowExW(
             0, L"BUTTON", UI_TEXT(L"▸ 고급 설정"),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
@@ -1448,6 +1494,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         ApplySettingsFont(state, hwnd, initialDpi);
         LayoutSettingsControls(state, initialDpi);
         UpdateAdvancedControlVisibility(state);
+        UpdateRunModeUi(state);
         RedrawWindow(hwnd, nullptr, nullptr,
                      RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
                          RDW_UPDATENOW);
@@ -1517,6 +1564,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         if (state) {
             EnableWindow(state->captureDeviceCombo, TRUE);
             UpdateCaptureAudioSelectionUi(state);
+            UpdateRunModeUi(state);
         }
         return 0;
 
@@ -1558,6 +1606,11 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
     }
 
     case WM_COMMAND:
+        if (LOWORD(wParam) == IDC_SETTINGS_RUN_MODE &&
+            HIWORD(wParam) == CBN_SELCHANGE) {
+            UpdateRunModeUi(state);
+            return 0;
+        }
         if (LOWORD(wParam) == IDC_SETTINGS_AUDIO &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             RememberCurrentBufferChoice(state);
@@ -1581,6 +1634,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             HIWORD(wParam) == CBN_SELCHANGE) {
             PopulatePixelFormatCombo(state);
             StartCaptureAudioProbe(state, hwnd);
+            UpdateRunModeUi(state);
             return 0;
         }
         if (LOWORD(wParam) == IDC_SETTINGS_VIDEO &&
@@ -1591,6 +1645,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         if (LOWORD(wParam) == IDC_SETTINGS_CAPTURE_AUDIO_DEVICE &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             UpdateCaptureAudioSelectionUi(state);
+            UpdateRunModeUi(state);
             return 0;
         }
         if (LOWORD(wParam) == IDC_SETTINGS_PIXEL &&
@@ -1618,6 +1673,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             const UINT dpi = GetDpiForWindow(hwnd);
             LayoutSettingsControls(state, dpi);
             UpdateAdvancedControlVisibility(state);
+            UpdateRunModeUi(state);
             const SIZE outer = SettingsDialogOuterSize(hwnd, dpi, state);
             SetWindowPos(hwnd, nullptr, 0, 0, outer.cx, outer.cy,
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);

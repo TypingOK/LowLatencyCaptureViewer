@@ -9,6 +9,7 @@
 
 struct SettingsDialogState {
     HWND languageLabel = nullptr; HWND languageCombo = nullptr;
+    HWND runModeLabel = nullptr; HWND runModeCombo = nullptr;
     HWND audioLabel = nullptr; HWND bufferLabel = nullptr;
     HWND audioOutputLabel = nullptr; HWND volumeHudLabel = nullptr;
     HWND volumeBoostCheck = nullptr; HWND volumeBoostHelp = nullptr;

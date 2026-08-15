@@ -1,12 +1,16 @@
 #include "app/Application.h"
 #include "app/AppTypes.h"
+#include "app/ApplicationPolicy.h"
 #include "audio/WasapiRenderer.h"
 #include "capture/CaptureGraphRuntime.h"
+#include "capture/AudioOnlyCaptureGraph.h"
 #include "config/AppPaths.h"
 #include "config/SettingsStore.h"
 #include "diagnostics/Logger.h"
 #include "ui/SettingsDialog.h"
 #include "ui/AudioMixerWindow.h"
+#include "ui/AudioMixerUiPolicy.h"
+#include "ui/AudioOnlyHelp.h"
 #include "ui/ViewerWindow.h"
 #include "ui/WindowSizing.h"
 #include "video/VideoTypes.h"
@@ -122,6 +126,47 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
     }
     return 0;
 }
+
+void WriteAudioOnlySummary(ApplicationRuntime& r, WasapiRenderer& renderer,
+                           const wchar_t* phase) {
+    const auto latency=r.audioLatencyStats.Snapshot();
+    fwprintf(stderr,L"[audio-only-summary] phase=%s input=%s output=%s packet=%u ring=%u padding=%u latency-current=%.2fms latency-min=%.2fms latency-max=%.2fms latency-avg=%.2fms underrun=%llu overrun=%llu late=%llu drift=%+dppm clipped=%llu\n",
+        phase,r.capture.activeCaptureAudioDeviceName.c_str(),renderer.ActiveEndpointName().c_str(),
+        r.capture.audioCapturePacketFrames.load(std::memory_order_relaxed),r.audioRingFrames.load(std::memory_order_relaxed),
+        r.audioWasapiPaddingFrames.load(std::memory_order_relaxed),latency.currentUs/1000.,latency.minimumUs/1000.,latency.maximumUs/1000.,latency.averageUs/1000.,
+        static_cast<unsigned long long>(r.underruns.load(std::memory_order_relaxed)),static_cast<unsigned long long>(r.audioOverrunFrames.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(r.audioLatePacketUnderruns.load(std::memory_order_relaxed)),r.audioResamplePpm.load(std::memory_order_relaxed),
+        static_cast<unsigned long long>(r.audioClippedFrames.load(std::memory_order_relaxed)));
+}
+
+int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
+                            WasapiRenderer& renderer) {
+    constexpr int kHelpVersion=1;
+    if(ShouldShowAudioOnlyHelp(r.capture.settings.runMode,r.capture.settings.audioOnlyHelpVersionSeen,kHelpVersion))
+        ShowAudioOnlyHelp(instance,nullptr,kHelpVersion,r.capture.settings.audioOnlyHelpVersionSeen);
+    if(!r.audioOnlyStopEvent.Ensure()){CloseSavedLog();return 1;}
+    r.audioOnlyStopEvent.Reset();r.capture.running.store(true,std::memory_order_release);
+    AudioMixerRuntime mixer{r.capture.settings,r.audioMixControls,r.spectrumTap,r.audioMeters,r.audioLatencyStats,r.capture.running,r.restartToSettings,
+        r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.audioRingFrames,r.audioResamplerFrames,r.audioWasapiPaddingFrames,r.audioActualBufferFrames,
+        r.audioResamplePpm,r.underruns,r.audioOverrunFrames,r.audioLatePacketUnderruns,r.audioClippedFrames,r.capture.activeCaptureAudioDeviceName,renderer.ActiveEndpointName()};
+    HWND window=CreateAudioMixerWindow(instance,mixer);if(!window){CloseSavedLog();return 1;}
+    if(!renderer.Start(r.capture.settings)){MessageBoxW(window,L"WASAPI 오디오 출력을 시작하지 못했습니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);DestroyAudioMixerWindow(window);CloseSavedLog();return 1;}
+    const uint64_t now=GetTickCount64();r.capture.audioTrackingStartMs.store(now+kAudioTrackingWarmupMs,std::memory_order_release);
+    AudioOnlyCaptureRuntime capture{r.capture.settings,r.capture.ring,{r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.capture.audioCaptureIntervalTotalUs,r.capture.audioCaptureCallbacks,r.capture.audioCaptureFrames,r.capture.audioMonitorStartMs,r.capture.audioLastCaptureCallbackMs},r.capture.audioTrackingStartMs,r.spectrumTap,r.audioOnlyStopEvent.get(),r.capture.activeCaptureDeviceName,r.capture.activeCaptureAudioDeviceName,r.capture.audioCaptureAllocatorFrames,r.capture.audioCaptureAllocatorBuffers};
+    std::thread captureThread([&]{if(!RunAudioOnlyCapture(capture)){fwprintf(stderr,L"[audio-only] capture initialization failed; exact 48 kHz / 16-bit / stereo PCM is required.\n");r.restartToSettings.store(true,std::memory_order_release);PostMessageW(window,WM_CLOSE,0,0);}});
+    uint64_t lastSummary=UINT64_MAX;MSG msg{};
+    while(r.capture.running.load(std::memory_order_acquire)&&IsWindow(window)){
+        const DWORD wait=MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT);
+        if(wait==WAIT_OBJECT_0)while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){r.capture.running.store(false);break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
+        const uint64_t tick=GetTickCount64();if(r.capture.settings.saveLog&&ShouldWriteAudioSummary(tick,lastSummary)){WriteAudioOnlySummary(r,renderer,L"periodic");lastSummary=tick;}
+    }
+    r.audioOnlyStopEvent.Signal();
+    if(captureThread.joinable())captureThread.join();
+    renderer.Stop();
+    if(r.capture.settings.saveLog)WriteAudioOnlySummary(r,renderer,L"final");
+    DestroyAudioMixerWindow(window);SaveSettings(r.capture.settings);
+    const bool reopen=r.restartToSettings.exchange(false,std::memory_order_acq_rel);CloseSavedLog();if(reopen)RelaunchWithSettings();return 0;
+}
 }
 
 int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
@@ -206,6 +251,11 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         UI_TEXT(L" (기본)"), UI_TEXT(L"Windows 기본 장치"));
     SetActiveAudioOutputName(initialAudioEndpointName);
     wasapiRenderer.SetInitialEndpointName(initialAudioEndpointName);
+
+    if (StartupSurfaceFor(runtime.capture.settings.runMode) ==
+        StartupSurface::AudioMixer) {
+        return RunAudioOnlyApplication(hInst, runtime, wasapiRenderer);
+    }
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc;

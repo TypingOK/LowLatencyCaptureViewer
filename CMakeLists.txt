@@ -41,6 +41,7 @@ add_executable(LowLatencyCaptureViewer
     src/ui/SettingsDialog.cpp
     src/ui/ViewerWindow.cpp
     src/app/Application.cpp
+    src/app/ApplicationPolicy.cpp
     src/app/LaunchOptions.cpp
 )
 
@@ -49,6 +50,15 @@ target_include_directories(LowLatencyCaptureViewer PRIVATE src)
 include(CTest)
 
 if (BUILD_TESTING)
+    add_executable(ApplicationPolicyTests tests/ApplicationPolicyTests.cpp src/app/ApplicationPolicy.cpp)
+    target_include_directories(ApplicationPolicyTests PRIVATE src)
+    set_target_properties(ApplicationPolicyTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(ApplicationPolicyTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(ApplicationPolicyTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME ApplicationPolicyTests COMMAND ApplicationPolicyTests)
+
     add_executable(SettingsRoundTripTests
         tests/SettingsRoundTrip.cpp
         src/config/AppPaths.cpp
