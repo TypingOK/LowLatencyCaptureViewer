@@ -1,6 +1,7 @@
 # CMake and Visual Studio build trees
 build/
 build-*/
+/build-refactor/
 out/
 CMakeFiles/
 CMakeCache.txt
