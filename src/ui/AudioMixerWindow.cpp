@@ -36,6 +36,7 @@ struct State {
   HWND master = nullptr, left = nullptr, right = nullptr, mute = nullptr,
        mode = nullptr, status = nullptr, connection = nullptr, clip = nullptr;
   bool diagnostics = false, minimized = false;
+  uint64_t startedMs = GetTickCount64();
   UINT dpi = 96;
   HFONT font = nullptr;
   std::array<float, SpectrumSampleTap::kCapacity> samples{};
@@ -128,7 +129,7 @@ void Refresh(State &s, HWND h) {
     for (size_t i = 0; i < s.bars.size(); ++i)
       s.bars[i] += (next[i] - s.bars[i]) * .35f;
   }
-  wchar_t line[512]{};
+  wchar_t line[1024]{};
   swprintf_s(line, L"연결 상태: %s · 입력: %s   →   출력: %s",
              s.runtime->running.load(std::memory_order_relaxed)
                  ? L"실행 중"
@@ -144,11 +145,24 @@ void Refresh(State &s, HWND h) {
   SetWindowTextW(s.clip, line);
   if (s.diagnostics) {
     auto q = s.runtime->latencyStats.Snapshot();
+    const auto controls = s.runtime->controls.Load();
+    const uint64_t elapsedSeconds =
+        (GetTickCount64() - s.startedMs) / 1000;
+    const uint16_t leftPeak =
+        s.runtime->meters.leftPeak.load(std::memory_order_relaxed);
+    const uint16_t rightPeak =
+        s.runtime->meters.rightPeak.load(std::memory_order_relaxed);
     swprintf_s(line,
+               L"입력 형식: PCM 48 kHz / 16-bit / stereo · 경과 %llu s\r\n"
+               L"gain: master %d%% · L %d%% · R %d%% · peak %u/%u · clipped %llu\r\n"
                L"패킷 %u frames / %.2f ms · ring %u · resampler %u · padding "
                L"%u/%u\r\n앱 내부 추정 지연: current %.2f ms · min %.2f · max "
                L"%.2f · avg %.2f · recent %.2f\r\nunderrun %llu · overrun %llu "
                L"· late %llu · drift %+d ppm",
+               static_cast<unsigned long long>(elapsedSeconds),
+               controls.masterPercent, controls.leftPercent,
+               controls.rightPercent, leftPeak, rightPeak,
+               static_cast<unsigned long long>(clipped),
                s.runtime->capturePacketFrames.load(),
                s.runtime->captureIntervalUs.load() / 1000.,
                s.runtime->ringFrames.load(), s.runtime->resamplerFrames.load(),

@@ -72,7 +72,11 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
         runtime.audioLatePacketUnderruns, runtime.audioClippedFrames,
         L"Synthetic 48 kHz / 16-bit / stereo PCM", L"Synthetic WASAPI output"};
     HWND window = CreateAudioMixerWindow(instance, mixer);
-    if (!window) return 1;
+    if (!window) {
+        fwprintf(smokeLog, L"result=create-window-failed\n");
+        fclose(smokeLog);
+        return 1;
+    }
     const uint64_t start = GetTickCount64();
     runtime.audioLatencyStats.RequestReset(start, 0);
     MSG message{};
@@ -110,7 +114,8 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
     }
     DestroyAudioMixerWindow(window);
     {
-        fwprintf(smokeLog, L"synthetic-spectrum=observed\nsynthetic-meters=observed\n");
+        fwprintf(smokeLog, L"synthetic-spectrum=generated\nsynthetic-meters=generated\n");
+        fwprintf(smokeLog, L"ui-refresh-loop=completed\n");
         fwprintf(smokeLog, L"synthetic-latency-samples=%llu\nresult=success\n",
                  static_cast<unsigned long long>(runtime.audioLatencyStats.Snapshot().samples));
         fclose(smokeLog);
