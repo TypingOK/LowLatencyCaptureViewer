@@ -4,6 +4,8 @@
 #include "audio/PcmRingBuffer.h"
 
 #include <atomic>
+#include <ks.h>
+#include <ksmedia.h>
 #include <type_traits>
 
 int wmain() {
@@ -14,8 +16,12 @@ int wmain() {
     if(!IsExactCapturePcmFormat(exact))return 1;
     auto wrongRate=exact;wrongRate.nSamplesPerSec=44100;wrongRate.nAvgBytesPerSec=176400;if(IsExactCapturePcmFormat(wrongRate))return 2;
     auto wrongChannels=exact;wrongChannels.nChannels=1;wrongChannels.nBlockAlign=2;wrongChannels.nAvgBytesPerSec=96000;if(IsExactCapturePcmFormat(wrongChannels))return 3;
-    if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 4;
-    CaptureGraph graph;if(FAILED(graph.Create())){CoUninitialize();return 5;}
+    AM_MEDIA_TYPE legacyType{};legacyType.majortype=MEDIATYPE_Audio;legacyType.subtype=MEDIASUBTYPE_PCM;legacyType.formattype=FORMAT_WaveFormatEx;legacyType.cbFormat=sizeof(exact);legacyType.pbFormat=reinterpret_cast<BYTE*>(&exact);if(!IsExactCapturePcmMediaType(legacyType))return 4;
+    WAVEFORMATEXTENSIBLE extended{};extended.Format=exact;extended.Format.wFormatTag=WAVE_FORMAT_EXTENSIBLE;extended.Format.cbSize=sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX);extended.Samples.wValidBitsPerSample=16;extended.dwChannelMask=KSAUDIO_SPEAKER_STEREO;extended.SubFormat=KSDATAFORMAT_SUBTYPE_PCM;
+    AM_MEDIA_TYPE extendedType=legacyType;extendedType.cbFormat=sizeof(extended);extendedType.pbFormat=reinterpret_cast<BYTE*>(&extended);if(!IsExactCapturePcmMediaType(extendedType))return 5;
+    extended.SubFormat=MEDIASUBTYPE_IEEE_FLOAT;if(IsExactCapturePcmMediaType(extendedType))return 6;extended.SubFormat=KSDATAFORMAT_SUBTYPE_PCM;extended.dwChannelMask=KSAUDIO_SPEAKER_5POINT1;if(IsExactCapturePcmMediaType(extendedType))return 7;
+    if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 8;
+    CaptureGraph graph;if(FAILED(graph.Create())){CoUninitialize();return 9;}
     IBaseFilter* nullRenderer=nullptr;IPin* input=nullptr;
     if(FAILED(CoCreateInstance(CLSID_NullRenderer,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&nullRenderer)))){graph.Reset();CoUninitialize();return 6;}
     IEnumPins* pins=nullptr;if(SUCCEEDED(nullRenderer->EnumPins(&pins))&&pins){pins->Next(1,&input,nullptr);pins->Release();}

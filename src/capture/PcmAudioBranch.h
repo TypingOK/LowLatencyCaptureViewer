@@ -17,6 +17,7 @@ struct PcmAudioBranchConfig {
 };
 
 bool IsExactCapturePcmFormat(const WAVEFORMATEX& format) noexcept;
+bool IsExactCapturePcmMediaType(const AM_MEDIA_TYPE& type) noexcept;
 
 class PcmAudioBranch {
 public:
