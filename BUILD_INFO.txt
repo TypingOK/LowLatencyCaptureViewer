@@ -1,5 +1,16 @@
 Low Latency Capture Viewer v1.2.0 x64 (continued from the v0.14.2 rework)
 
+v1.2.0 audio mixer UI simplification
+------------------------------------
+- Removed the spectrum analyzer, callback observation tap, FFT, and painted
+  spectrum/peak bars. The capture callback now proceeds directly to the single
+  PCM ring after its existing statistics updates.
+- The mixer shows instantaneous L/R peaks numerically in dBFS using the peak
+  atomics already published by WASAPI. Conversion and formatting are UI-only.
+- Settings now always shows the full layout and uses a compact `?` execution-mode
+  help button. The mixer remains resizable with persistent Light/Dark themes and
+  exact 0-200% Master/L/R slider or numeric entry.
+
 v1.0.6.2 Beta settings clarity and capture-audio preflight
 ----------------------------------------------------------
 - Reorganized the startup settings dialog into an essential view and an

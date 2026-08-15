@@ -10,8 +10,8 @@ are supported experimentally.
 
 No mpv, FFmpeg, third-party codec pack, or companion executable is required.
 
-> **v1.2.0:** Adds selectable audio-only monitoring with a mixer, spectrum,
-> app-internal latency diagnostics, and bounded shared logs. It retains v1.1.0's
+> **v1.2.0:** Adds selectable audio-only monitoring with a resizable mixer,
+> numeric L/R dBFS peaks, app-internal latency diagnostics, and bounded shared logs. It retains v1.1.0's
 > 30 fps, integer-scaled pixel-perfect fullscreen, F5 1:1 restore, and MJPEG mode.
 
 ## Highlights
@@ -139,11 +139,13 @@ Removing the video preview does not guarantee lower audio latency. The displayed
 value is an app-internal estimate and excludes capture hardware, ADC, DAC,
 speaker, and acoustic delay.
 
-The mixer provides master, left, and right gain from 0-200%, mute, Stereo/Mono/
-Left to Both/Right to Both/Swap mapping, L/R peaks, clipping status, and exactly
-24 spectrum bars. Press `Tab` to expand app-internal latency diagnostics and
-reset statistics after warm-up. Minimizing keeps playback running but disables
-the spectrum tap and peak publication, removing that optional observation work.
+The resizable Light/Dark mixer provides exact slider or numeric master, left,
+and right gain from 0-200%, mute, Stereo/Mono/Left to Both/Right to Both/Swap
+mapping, numeric instantaneous L/R dBFS peaks, and clipping status. Press `Tab`
+to expand app-internal latency diagnostics and reset statistics after warm-up.
+Minimizing keeps playback running but disables optional peak publication.
+Settings always uses the full layout; the compact `?` beside execution mode
+explains both Video + Audio and Audio Only.
 
 Audio-only preflight accepts only exact 48 kHz, 16-bit, stereo legacy or
 extensible PCM. It deliberately adds no input sample-rate converter. A sound

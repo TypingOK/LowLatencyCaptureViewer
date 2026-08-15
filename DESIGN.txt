@@ -283,7 +283,9 @@ Audio-only composition (v1.2.0)
   worker was added.
 - Shutdown is signal capture -> detach/release and join capture -> stop/join
   WASAPI -> destroy mixer -> close log. Owned state outlives both workers.
-- Spectrum FFT, meter painting, text formatting, and ten-second log summaries
-  run on the UI/application thread. Minimize disables spectrum and meter taps.
+- The spectrum tap, FFT, and painted peak bars were removed. The mixer converts
+  the existing WASAPI-published instantaneous peaks to numeric dBFS on the UI
+  thread. Minimize disables peak publication; playback continues unchanged.
+- Text formatting and ten-second log summaries run on the UI/application thread.
 - The mixer value is explicitly an app-internal estimate. Hardware, ADC, DAC,
   speaker, acoustic, and end-to-end latency remain user-measurement boundaries.
