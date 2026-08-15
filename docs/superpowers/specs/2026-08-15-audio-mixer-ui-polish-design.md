@@ -211,3 +211,28 @@ uninterrupted audio.
   callback wait/allocation/I/O/FFT, or WASAPI-loop allocation/I/O/FFT/new wait.
 - Hardware latency remains user-measured; no end-to-end value is inferred from
   app-internal diagnostics.
+
+## 10. Revision: simplified mixer and always-expanded settings
+
+The first hardware UI run supersedes the spectrum and collapsible-settings
+parts of this document as follows.
+
+- Remove the spectrum feature completely: mixer bars, FFT/display mapping,
+  `SpectrumSampleTap`, capture-callback observation, runtime wiring, and tests.
+  This reduces rather than adds real-time work.
+- Replace L/R painted peak bars with UI-thread numeric instantaneous peak
+  values: `L -18.4 dBFS`, `R -20.1 dBFS`; zero is `-∞ dBFS`, values at or above
+  -3 dBFS use a warning color, and clipping uses red. This consumes the existing
+  WASAPI peak atomics and adds no RMS calculation or PCM pass.
+- Remove the advanced-settings show/hide feature and its button. The settings
+  window always uses the full layout. Video-only controls remain hidden in
+  AudioOnly, while every audio setting remains visible.
+- Replace the long audio-only help button with the same compact `?` convention
+  used by other settings help. The button remains beside execution mode and
+  explains both modes; manual help never changes first-run suppression state.
+- Reduce mixer default/minimum height after spectrum removal while preserving
+  resizing, Light/Dark, exact Master/L/R entry, diagnostics, and nonoverlap.
+
+Acceptance additionally requires a single settings layout at 96/144 DPI,
+mode/help/start/cancel nonintersection, no remaining advanced-toggle reference,
+and no spectrum type/call/source in the production target.
