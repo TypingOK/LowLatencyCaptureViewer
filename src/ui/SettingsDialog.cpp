@@ -600,7 +600,7 @@ static void UpdateRunModeUi(SettingsDialogState* state) {
                                                  SelectedCaptureAudioDeviceId(state));
     if (!audioOnly) {
         UpdateVideoCapabilityStatus(state);
-        const bool videoAvailable = IsWindowEnabled(state->startButton) != FALSE;
+        const bool videoAvailable = !state->pixelFormats.empty();
         EnableWindow(state->startButton,
                      CanStartCapture(videoAvailable, probe.available) ? TRUE : FALSE);
         return;
