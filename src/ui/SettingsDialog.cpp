@@ -1,5 +1,6 @@
 #include "ui/SettingsDialog.h"
 #include "ui/AudioOnlyHelp.h"
+#include "app/ApplicationPolicy.h"
 #include "ui/SettingsDialogState.h"
 #include "app/AppTypes.h"
 #include "app/ApplicationPolicy.h"
@@ -158,8 +159,9 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->skipStartupCheck, 24, 456, 451, 28, dpi);
     PlaceSettingsControl(state->skipStartupHint, 44, 484, 431, 42, dpi);
     PlaceSettingsControl(state->runModeLabel, 24, 540, 80, 24, dpi);
-    PlaceSettingsControl(state->runModeCombo, 105, 536, 185, 100, dpi);
-    PlaceSettingsControl(state->audioOnlyHelpButton,300,536,24,24,dpi);
+    const auto modeRow=CalculateSettingsModeRowLayout(dpi);
+    SetWindowPos(state->runModeCombo,nullptr,modeRow.combo.left,modeRow.combo.top,modeRow.combo.right-modeRow.combo.left,SettingsPixels(100,dpi),SWP_NOZORDER|SWP_NOACTIVATE);
+    SetWindowPos(state->audioOnlyHelpButton,nullptr,modeRow.help.left,modeRow.help.top,modeRow.help.right-modeRow.help.left,modeRow.help.bottom-modeRow.help.top,SWP_NOZORDER|SWP_NOACTIVATE);
     PlaceSettingsControl(state->versionWatermark, 24, 596, 260, 20, dpi);
 
     const bool pixelPerfect = state->pixelCheck &&
@@ -185,7 +187,7 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->frameRateLabel, 505, 244, 120, 24, dpi);
     PlaceSettingsControl(state->frameRateCombo, 630, 240, 295, 200, dpi);
     PlaceSettingsControl(state->videoCapabilityStatus, 505, 278, 420, 24, dpi);
-    // Match the compact layout: choose pixel-perfect first, then its
+    // Choose pixel-perfect first, then its
     // applicable scaling method immediately underneath.
     PlaceSettingsControl(state->pixelCheck, 505, 310, 420, 28, dpi);
     PlaceSettingsControl(state->scalingLabel, 505, 344, 120, 24, dpi);
@@ -231,7 +233,7 @@ static void UpdateWindowBehaviorVisibility(SettingsDialogState* state) {
                               pixelPerfect && relativeSize);
 }
 
-static void UpdateAdvancedControlVisibility(SettingsDialogState* state) {
+static void UpdateAudioControlVisibility(SettingsDialogState* state) {
     if (!state) return;
     for (HWND control : {
              state->bufferLabel, state->bufferCombo, state->audioStatus,
@@ -559,7 +561,7 @@ static void UpdateRunModeUi(SettingsDialogState* state) {
              state->windowSnapCheck}) {
         SetSettingsControlVisible(control,!audioOnly);
     }
-    SetSettingsControlVisible(state->audioOnlyHelpButton,audioOnly);
+    SetSettingsControlVisible(state->audioOnlyHelpButton,SettingsModeHelpVisible(audioOnly?RunMode::AudioOnly:RunMode::VideoAndAudio));
     if (!audioOnly) { UpdateVideoCapabilityStatus(state); return; }
     const auto probe=ProbeExactCapturePcm(SelectedCaptureDeviceId(state),
                                          SelectedCaptureAudioDeviceId(state));
@@ -1430,7 +1432,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         const UINT initialDpi = GetDpiForWindow(hwnd);
         ApplySettingsFont(state, hwnd, initialDpi);
         LayoutSettingsControls(state, initialDpi);
-        UpdateAdvancedControlVisibility(state);
+        UpdateAudioControlVisibility(state);
         UpdateRunModeUi(state);
         RedrawWindow(hwnd, nullptr, nullptr,
                      RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |

@@ -36,3 +36,5 @@ void RestoreVideoSettingsForAudioOnly(AppSettings &target,
   target.monitorDevice = saved.monitorDevice;
 }
 std::wstring_view AudioMixerSmokeAbsenceMarkers() noexcept{return L"capture-graph=not-created\nvideo-pin=not-created\nmedia-foundation-decoder=not-created\nd3d11=not-created\nswapchain=not-created\nvideo-processor-blt=not-called\npresent=not-called\n";}
+SettingsModeRowLayout CalculateSettingsModeRowLayout(UINT dpi) noexcept{auto s=[dpi](int v){return MulDiv(v,dpi?dpi:96,96);};return{{s(105),s(536),s(290),s(560)},{s(300),s(536),s(324),s(560)}};}
+bool SettingsModeHelpVisible(RunMode) noexcept{return true;}

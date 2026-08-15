@@ -75,5 +75,8 @@ int wmain() {
   Require(edited.hasWindowPosition == saved.hasWindowPosition &&
           edited.windowX == saved.windowX && edited.windowY == saved.windowY &&
           edited.monitorDevice == saved.monitorDevice);
+  for(UINT dpi:{96u,144u}){const auto row=CalculateSettingsModeRowLayout(dpi);Require(row.combo.right<=row.help.left);Require(row.help.right<=MulDiv(950,dpi,96));}
+  Require(SettingsModeHelpVisible(RunMode::VideoAndAudio));
+  Require(SettingsModeHelpVisible(RunMode::AudioOnly));
   return 0;
 }

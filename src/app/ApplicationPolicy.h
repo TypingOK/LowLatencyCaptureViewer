@@ -17,3 +17,6 @@ void StopAudioOnlyWorkers(const AudioOnlyWorkerShutdown &shutdown) noexcept;
 void RestoreVideoSettingsForAudioOnly(AppSettings &target,
                                       const AppSettings &saved);
 std::wstring_view AudioMixerSmokeAbsenceMarkers() noexcept;
+struct SettingsModeRowLayout { RECT combo{}; RECT help{}; };
+SettingsModeRowLayout CalculateSettingsModeRowLayout(UINT dpi) noexcept;
+bool SettingsModeHelpVisible(RunMode) noexcept;
