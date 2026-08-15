@@ -14,6 +14,8 @@ add_executable(LowLatencyCaptureViewer
     src/diagnostics/Logger.cpp
     src/capture/DirectShowHelpers.cpp
     src/capture/DeviceEnumerator.cpp
+    src/audio/PcmRingBuffer.cpp
+    src/audio/DriftResampler.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -84,6 +86,19 @@ if (BUILD_TESTING)
         target_compile_options(DeviceEnumeratorTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME DeviceEnumeratorTests COMMAND DeviceEnumeratorTests)
+
+    add_executable(AudioBufferTests
+        tests/AudioBufferTests.cpp
+        src/audio/PcmRingBuffer.cpp
+        src/audio/DriftResampler.cpp
+    )
+    target_include_directories(AudioBufferTests PRIVATE src)
+    set_target_properties(AudioBufferTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(AudioBufferTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(AudioBufferTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME AudioBufferTests COMMAND AudioBufferTests)
 endif()
 
 target_compile_definitions(LowLatencyCaptureViewer PRIVATE

@@ -65,6 +65,8 @@
 #include "capture/DirectShowHelpers.h"
 #include "capture/DeviceEnumerator.h"
 #include "diagnostics/Logger.h"
+#include "audio/DriftResampler.h"
+#include "audio/PcmRingBuffer.h"
 
 static AppSettings g_settings{};
 
@@ -574,226 +576,9 @@ static int RelativeScaleForMonitor(HMONITOR monitor) {
 // The callback copies only the delivered PCM packet and never blocks capture.
 // -----------------------------------------------------------------------------
 
-class PcmRing {
-public:
-    PcmRing() : data_(kRingFrames * kChannels) {}
-
-    void push(const int16_t* samples, size_t frames) {
-        std::lock_guard<std::mutex> lock(mu_);
-
-        if (frames >= kRingFrames) {
-            samples += (frames - kRingFrames) * kChannels;
-            frames = kRingFrames;
-            readFrame_ = 0;
-            writeFrame_ = 0;
-            available_ = 0;
-        }
-
-        while (available_ + frames > kRingFrames) {
-            // Drop the oldest frame(s), never block capture.
-            const size_t drop = std::min(available_ + frames - kRingFrames, available_);
-            readFrame_ = (readFrame_ + drop) % kRingFrames;
-            available_ -= drop;
-            if (AudioTrackingActive()) {
-                overruns_++;
-                g_audioOverrunFrames.fetch_add(drop,
-                                               std::memory_order_relaxed);
-                g_audioLastOverrunMs.store(GetTickCount64(),
-                                           std::memory_order_release);
-            }
-        }
-
-        for (size_t i = 0; i < frames; ++i) {
-            const size_t dst = ((writeFrame_ + i) % kRingFrames) * kChannels;
-            const size_t src = i * kChannels;
-            data_[dst] = samples[src];
-            data_[dst + 1] = samples[src + 1];
-        }
-
-        writeFrame_ = (writeFrame_ + frames) % kRingFrames;
-        available_ += frames;
-        g_audioRingFrames.store(static_cast<UINT32>(available_),
-                                std::memory_order_release);
-    }
-
-    size_t pop(int16_t* out, size_t frames) {
-        std::lock_guard<std::mutex> lock(mu_);
-        const size_t n = std::min(frames, available_);
-
-        for (size_t i = 0; i < n; ++i) {
-            const size_t src = ((readFrame_ + i) % kRingFrames) * kChannels;
-            const size_t dst = i * kChannels;
-            out[dst] = data_[src];
-            out[dst + 1] = data_[src + 1];
-        }
-
-        readFrame_ = (readFrame_ + n) % kRingFrames;
-        available_ -= n;
-        g_audioRingFrames.store(static_cast<UINT32>(available_),
-                                std::memory_order_release);
-        return n;
-    }
-
-    size_t availableFrames() const {
-        std::lock_guard<std::mutex> lock(mu_);
-        return available_;
-    }
-
-    void clear() {
-        std::lock_guard<std::mutex> lock(mu_);
-        readFrame_ = 0;
-        writeFrame_ = 0;
-        available_ = 0;
-        g_audioRingFrames.store(0, std::memory_order_release);
-    }
-
-    uint64_t overruns() const { return overruns_.load(); }
-
-private:
-    std::vector<int16_t> data_;
-    mutable std::mutex mu_;
-    size_t readFrame_ = 0;
-    size_t writeFrame_ = 0;
-    size_t available_ = 0;
-    std::atomic<uint64_t> overruns_{0};
-};
-
-static PcmRing g_ring;
+static PcmRingBuffer g_ring(kRingFrames, kChannels, g_audioRingFrames,
+                            g_audioOverrunFrames, g_audioLastOverrunMs);
 static std::atomic<uint64_t> g_underruns{0};
-
-// Optional clock-drift correction. A short windowed-sinc interpolator changes
-// the consumption rate by at most +/-1000 ppm. With correction disabled this
-// class is bypassed completely, preserving the original integer PCM samples.
-class SincDriftResampler {
-public:
-    size_t render(int16_t* output, size_t outputFrames, double ratio) {
-        if (!output || outputFrames == 0) return 0;
-        ratio = std::clamp(ratio, 0.999, 1.001);
-
-        if (!primed_) {
-            const size_t wanted = outputFrames + kHalfTaps * 2 + 2;
-            const size_t pulled = appendFromRing(wanted);
-            if (pulled == 0) return 0;
-            const int16_t firstLeft = source_[0];
-            const int16_t firstRight = source_[1];
-            source_.insert(source_.begin(), kHistoryFrames * kChannels, 0);
-            for (int i = 0; i < kHistoryFrames; ++i) {
-                source_[static_cast<size_t>(i) * kChannels] = firstLeft;
-                source_[static_cast<size_t>(i) * kChannels + 1] = firstRight;
-            }
-            position_ = static_cast<double>(kHistoryFrames);
-            primed_ = true;
-        }
-
-        const double lastPosition =
-            position_ + ratio * static_cast<double>(outputFrames - 1);
-        const size_t requiredFrames =
-            static_cast<size_t>(std::floor(lastPosition)) + 1;
-        const size_t currentFrames = source_.size() / kChannels;
-        if (requiredFrames > currentFrames) {
-            appendFromRing(requiredFrames - currentFrames);
-        }
-
-        size_t produced = 0;
-        const size_t sourceFrames = source_.size() / kChannels;
-        while (produced < outputFrames) {
-            const double samplePosition =
-                position_ - static_cast<double>(kHalfTaps);
-            const size_t center =
-                static_cast<size_t>(std::floor(samplePosition));
-            if (center < static_cast<size_t>(kHalfTaps - 1) ||
-                center + kHalfTaps >= sourceFrames) {
-                break;
-            }
-            const double fraction =
-                samplePosition - static_cast<double>(center);
-            for (int channel = 0; channel < kChannels; ++channel) {
-                double sum = 0.0;
-                double normalization = 0.0;
-                for (int tap = -kHalfTaps + 1; tap <= kHalfTaps; ++tap) {
-                    const double distance =
-                        static_cast<double>(tap) - fraction;
-                    const double weight = WindowedSinc(distance);
-                    const size_t index =
-                        (center + static_cast<size_t>(tap + kHalfTaps - 1) -
-                         static_cast<size_t>(kHalfTaps - 1)) * kChannels +
-                        static_cast<size_t>(channel);
-                    sum += static_cast<double>(source_[index]) * weight;
-                    normalization += weight;
-                }
-                if (std::abs(normalization) > 1.0e-12) {
-                    sum /= normalization;
-                }
-                const long sample = std::lround(std::clamp(
-                    sum, static_cast<double>(INT16_MIN),
-                    static_cast<double>(INT16_MAX)));
-                output[produced * kChannels + static_cast<size_t>(channel)] =
-                    static_cast<int16_t>(sample);
-            }
-            ++produced;
-            position_ += ratio;
-        }
-
-        compactHistory();
-        g_audioResamplerFrames.store(
-            static_cast<UINT32>((std::min)(bufferedFrames(),
-                                           static_cast<size_t>(UINT32_MAX))),
-            std::memory_order_release);
-        return produced;
-    }
-
-    size_t bufferedFrames() const {
-        const size_t frames = source_.size() / kChannels;
-        const size_t consumed = static_cast<size_t>(std::floor(position_));
-        return frames > consumed ? frames - consumed : 0;
-    }
-
-private:
-    static constexpr int kHalfTaps = 8;
-    static constexpr int kHistoryFrames = kHalfTaps * 2;
-    static constexpr double kPi = 3.14159265358979323846;
-
-    static double Sinc(double value) {
-        if (std::abs(value) < 1.0e-12) return 1.0;
-        const double radians = kPi * value;
-        return std::sin(radians) / radians;
-    }
-
-    static double WindowedSinc(double distance) {
-        if (std::abs(distance) >= static_cast<double>(kHalfTaps)) return 0.0;
-        return Sinc(distance) *
-               Sinc(distance / static_cast<double>(kHalfTaps));
-    }
-
-    size_t appendFromRing(size_t wantedFrames) {
-        const size_t available = g_ring.availableFrames();
-        const size_t frames = (std::min)(wantedFrames, available);
-        if (frames == 0) return 0;
-        transfer_.resize(frames * kChannels);
-        const size_t pulled = g_ring.pop(transfer_.data(), frames);
-        source_.insert(source_.end(), transfer_.begin(),
-                       transfer_.begin() +
-                           static_cast<ptrdiff_t>(pulled * kChannels));
-        return pulled;
-    }
-
-    void compactHistory() {
-        const size_t integerPosition =
-            static_cast<size_t>(std::floor(position_));
-        if (integerPosition <= static_cast<size_t>(kHistoryFrames)) return;
-        const size_t dropFrames =
-            integerPosition - static_cast<size_t>(kHistoryFrames);
-        source_.erase(source_.begin(),
-                      source_.begin() +
-                          static_cast<ptrdiff_t>(dropFrames * kChannels));
-        position_ -= static_cast<double>(dropFrames);
-    }
-
-    std::vector<int16_t> source_;
-    std::vector<int16_t> transfer_;
-    double position_ = 0.0;
-    bool primed_ = false;
-};
 
 // -----------------------------------------------------------------------------
 // Sample Grabber callback
@@ -865,7 +650,7 @@ public:
             g_audioCaptureCallbacks.fetch_add(1, std::memory_order_relaxed);
             g_audioCaptureFrames.fetch_add(frames, std::memory_order_relaxed);
         }
-        g_ring.push(reinterpret_cast<const int16_t*>(p), frames);
+        g_ring.Push(reinterpret_cast<const int16_t*>(p), frames, track, nowMs);
         return S_OK;
     }
 
@@ -1140,7 +925,7 @@ static bool AudioRenderThreadWasapi(AudioMode mode,
             // Drop everything accumulated during that construction immediately
             // before Start, otherwise every switch permanently adds that setup
             // time to the live audio delay.
-            g_ring.clear();
+            g_ring.Clear();
             g_audioResamplerFrames.store(0, std::memory_order_release);
             g_audioMinimumPreRenderFrames.store(UINT32_MAX,
                                                 std::memory_order_release);
@@ -1161,7 +946,7 @@ static bool AudioRenderThreadWasapi(AudioMode mode,
                      : L"off (unaltered PCM samples)");
 
         std::vector<int16_t> temp(static_cast<size_t>(bufferFrames) * kChannels);
-        SincDriftResampler driftResampler;
+        DriftResampler driftResampler(g_ring, g_audioResamplerFrames);
         double filteredQueuedFrames = -1.0;
         double correctionPpm = 0.0;
         double currentVolumeGain = TargetAudioVolumeGain();
@@ -1198,7 +983,7 @@ static bool AudioRenderThreadWasapi(AudioMode mode,
 
             size_t got = 0;
             const size_t availableBeforeRender =
-                g_ring.availableFrames() + driftResampler.bufferedFrames();
+                g_ring.AvailableFrames() + driftResampler.BufferedFrames();
             if (audioStarted && AudioTrackingActive()) {
                 UINT32 observed = static_cast<UINT32>((std::min)(
                     availableBeforeRender,
@@ -1218,7 +1003,7 @@ static bool AudioRenderThreadWasapi(AudioMode mode,
                 const double queuedFrames = static_cast<double>(
                     g_audioRingFrames.load(std::memory_order_acquire) +
                     static_cast<UINT32>((std::min)(
-                        driftResampler.bufferedFrames(),
+                        driftResampler.BufferedFrames(),
                         static_cast<size_t>(UINT32_MAX))));
                 if (!audioStarted && queuedFrames >= targetFrames) {
                     audioStarted = true;
@@ -1235,7 +1020,7 @@ static bool AudioRenderThreadWasapi(AudioMode mode,
                 correctionPpm += (requestedPpm - correctionPpm) * 0.02;
                 const double ratio = 1.0 + correctionPpm / 1'000'000.0;
                 if (audioStarted) {
-                    got = driftResampler.render(temp.data(), writable, ratio);
+                    got = driftResampler.Render(temp.data(), writable, ratio);
                 }
                 g_audioResamplePpm.store(
                     static_cast<int>(std::lround(correctionPpm)),
@@ -1244,11 +1029,11 @@ static bool AudioRenderThreadWasapi(AudioMode mode,
                     got, std::memory_order_relaxed);
             } else {
                 if (!audioStarted &&
-                    g_ring.availableFrames() >= queueTargetFrames) {
+                    g_ring.AvailableFrames() >= queueTargetFrames) {
                     audioStarted = true;
                 }
                 if (audioStarted) {
-                    got = g_ring.pop(temp.data(), writable);
+                    got = g_ring.Pop(temp.data(), writable);
                 }
                 g_audioResamplePpm.store(0, std::memory_order_release);
                 g_audioResamplerFrames.store(0, std::memory_order_release);
