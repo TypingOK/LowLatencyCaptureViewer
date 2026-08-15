@@ -22,15 +22,19 @@ void SpectrumSampleTap::ObserveStereo(const int16_t* samples, size_t frames) {
     for (size_t frame = 0; frame < frames; ++frame) {
         if (phase == 0) {
             const int32_t mono = (static_cast<int32_t>(samples[frame * 2]) + samples[frame * 2 + 1]) / 2;
-            uint64_t state=state_.load(std::memory_order_acquire), sequence=0;
-            for(;;) {
-                if(!(state&kEnabledBit)){decimationPhase_.store(phase,std::memory_order_relaxed);return;}
-                sequence=state&~kEnabledBit;
-                if(state_.compare_exchange_weak(state,kEnabledBit|(sequence+1),std::memory_order_acq_rel,std::memory_order_acquire))break;
+            uint64_t state=state_.load(std::memory_order_acquire);
+            if(state&kEnabledBit) {
+                const uint64_t sequence=state&~kEnabledBit;
+                // Diagnostics must always yield to playback. A concurrent UI
+                // state change loses this visualization sample instead of
+                // retrying on the capture callback.
+                if(state_.compare_exchange_strong(state,kEnabledBit|(sequence+1),
+                        std::memory_order_acq_rel,std::memory_order_acquire)) {
+                    const uint64_t packed=(((sequence+1)&0x0000FFFFFFFFFFFFull)<<16)|
+                        static_cast<uint16_t>(static_cast<int16_t>(mono));
+                    slots_[sequence%kCapacity].store(packed,std::memory_order_release);
+                }
             }
-            const uint64_t packed = (((sequence + 1) & 0x0000FFFFFFFFFFFFull) << 16) |
-                static_cast<uint16_t>(static_cast<int16_t>(mono));
-            slots_[sequence % kCapacity].store(packed, std::memory_order_release);
         }
         phase = (phase + 1) % 4;
     }
