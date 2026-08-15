@@ -12,6 +12,8 @@ add_executable(LowLatencyCaptureViewer
     src/config/AppPaths.cpp
     src/config/SettingsStore.cpp
     src/diagnostics/Logger.cpp
+    src/capture/DirectShowHelpers.cpp
+    src/capture/DeviceEnumerator.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -60,6 +62,28 @@ if (BUILD_TESTING)
         target_compile_options(LoggerTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME LoggerTests COMMAND LoggerTests)
+
+    add_executable(DeviceEnumeratorTests
+        tests/DeviceEnumeratorTests.cpp
+        src/config/AppPaths.cpp
+        src/diagnostics/Logger.cpp
+        src/capture/DeviceEnumerator.cpp
+    )
+    target_include_directories(DeviceEnumeratorTests PRIVATE src)
+    set_target_properties(DeviceEnumeratorTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(DeviceEnumeratorTests PRIVATE
+        UNICODE
+        _UNICODE
+        WINVER=0x0A00
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(DeviceEnumeratorTests PRIVATE ole32 oleaut32 strmiids uuid)
+    if (MSVC)
+        target_compile_options(DeviceEnumeratorTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME DeviceEnumeratorTests COMMAND DeviceEnumeratorTests)
 endif()
 
 target_compile_definitions(LowLatencyCaptureViewer PRIVATE

@@ -61,41 +61,10 @@
 #include "config/AppPaths.h"
 #include "config/AppSettings.h"
 #include "config/SettingsStore.h"
+#include "capture/DirectShowTypes.h"
+#include "capture/DirectShowHelpers.h"
+#include "capture/DeviceEnumerator.h"
 #include "diagnostics/Logger.h"
-
-// -----------------------------------------------------------------------------
-// Minimal Sample Grabber declarations.
-// qedit.h is no longer shipped in modern Windows SDKs, so the interfaces and
-// CLSIDs are declared locally. The COM component itself is part of legacy
-// DirectShow on many desktop Windows installations.
-// -----------------------------------------------------------------------------
-
-struct __declspec(uuid("0579154A-2B53-4994-B0D0-E773148EFF85")) ISampleGrabberCB : IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE SampleCB(double SampleTime, IMediaSample* pSample) = 0;
-    virtual HRESULT STDMETHODCALLTYPE BufferCB(double SampleTime, BYTE* pBuffer, long BufferLen) = 0;
-};
-
-struct __declspec(uuid("6B652FFF-11FE-4FCE-92AD-0266B5D7C78F")) ISampleGrabber : IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE SetOneShot(BOOL OneShot) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetMediaType(const AM_MEDIA_TYPE* pType) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetConnectedMediaType(AM_MEDIA_TYPE* pType) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetBufferSamples(BOOL BufferThem) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetCurrentBuffer(long* pBufferSize, long* pBuffer) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetCurrentSample(IMediaSample** ppSample) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetCallback(ISampleGrabberCB* pCallback, long WhichMethodToCallback) = 0;
-};
-
-static const CLSID CLSID_SampleGrabber =
-{0xC1F400A0,0x3F08,0x11D3,{0x9F,0x0B,0x00,0x60,0x08,0x03,0x9E,0x37}};
-
-static const CLSID CLSID_NullRenderer =
-{0xC1F400A4,0x3F08,0x11D3,{0x9F,0x0B,0x00,0x60,0x08,0x03,0x9E,0x37}};
-
-// wmcodecdsp.h declares MEDIASUBTYPE_AVC1 as an imported symbol. Keep the
-// FOURCC GUID local so AVC1-only UVC devices do not add a runtime dependency
-// on a legacy Windows Media codec library.
-static const GUID kMediaSubtypeAvc1 =
-{0x31435641,0x0000,0x0010,{0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71}};
 
 static AppSettings g_settings{};
 
@@ -384,18 +353,6 @@ static std::wstring ActiveAudioOutputName() {
     return g_activeAudioOutputName;
 }
 
-static void FreeMediaType(AM_MEDIA_TYPE& mt) {
-    if (mt.cbFormat != 0) {
-        CoTaskMemFree((PVOID)mt.pbFormat);
-        mt.cbFormat = 0;
-        mt.pbFormat = nullptr;
-    }
-    if (mt.pUnk != nullptr) {
-        mt.pUnk->Release();
-        mt.pUnk = nullptr;
-    }
-}
-
 static WAVEFORMATEX PcmOutputFormat() {
     WAVEFORMATEX wf{};
     wf.wFormatTag = WAVE_FORMAT_PCM;
@@ -503,77 +460,6 @@ static AudioClient3Support ProbeAudioClient3Support(
     SafeRelease(enumerator);
     if (uninitialize) CoUninitialize();
     return support;
-}
-
-static std::wstring MonikerDisplayName(IMoniker* moniker) {
-    if (!moniker) return {};
-    IBindCtx* bindContext = nullptr;
-    if (FAILED(CreateBindCtx(0, &bindContext))) return {};
-    LPOLESTR value = nullptr;
-    std::wstring result;
-    if (SUCCEEDED(moniker->GetDisplayName(bindContext, nullptr, &value)) &&
-        value) {
-        result = value;
-    }
-    CoTaskMemFree(value);
-    bindContext->Release();
-    return result;
-}
-
-static std::wstring MonikerFriendlyName(IMoniker* moniker) {
-    if (!moniker) return {};
-    IPropertyBag* bag = nullptr;
-    VARIANT value;
-    VariantInit(&value);
-    std::wstring result;
-    if (SUCCEEDED(moniker->BindToStorage(
-            nullptr, nullptr, IID_PPV_ARGS(&bag))) &&
-        SUCCEEDED(bag->Read(L"FriendlyName", &value, nullptr)) &&
-        value.vt == VT_BSTR && value.bstrVal) {
-        result = value.bstrVal;
-    }
-    VariantClear(&value);
-    SafeRelease(bag);
-    return result;
-}
-
-static std::vector<CaptureDeviceInfo> EnumerateInputDevices(
-    const CLSID& category) {
-    std::vector<CaptureDeviceInfo> devices;
-    HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool uninitialize = SUCCEEDED(initHr);
-    if (initHr == RPC_E_CHANGED_MODE) initHr = S_OK;
-    if (FAILED(initHr)) return devices;
-    ICreateDevEnum* deviceEnumerator = nullptr;
-    IEnumMoniker* monikers = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_SystemDeviceEnum, nullptr,
-                                  CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(&deviceEnumerator));
-    if (SUCCEEDED(hr)) {
-        hr = deviceEnumerator->CreateClassEnumerator(category, &monikers, 0);
-    }
-    IMoniker* moniker = nullptr;
-    while (monikers && monikers->Next(1, &moniker, nullptr) == S_OK) {
-        CaptureDeviceInfo info{};
-        info.id = MonikerDisplayName(moniker);
-        info.name = MonikerFriendlyName(moniker);
-        if (!info.id.empty() && !info.name.empty()) {
-            devices.push_back(std::move(info));
-        }
-        SafeRelease(moniker);
-    }
-    SafeRelease(monikers);
-    SafeRelease(deviceEnumerator);
-    if (uninitialize) CoUninitialize();
-    return devices;
-}
-
-static std::vector<CaptureDeviceInfo> EnumerateCaptureDevices() {
-    return EnumerateInputDevices(CLSID_VideoInputDeviceCategory);
-}
-
-static std::vector<CaptureDeviceInfo> EnumerateCaptureAudioDevices() {
-    return EnumerateInputDevices(CLSID_AudioInputDeviceCategory);
 }
 
 static std::wstring AudioEndpointFriendlyName(IMMDevice* device) {
@@ -997,6 +883,7 @@ private:
 // DirectShow helpers
 // -----------------------------------------------------------------------------
 
+#if 0  // Moved to capture/DeviceEnumerator.cpp; retained temporarily during extraction.
 static HRESULT FindCaptureFilter(const std::wstring& selectedId,
                                  IBaseFilter** out,
                                  std::wstring* selectedName = nullptr) {
@@ -1175,6 +1062,8 @@ static HRESULT FindCaptureAudioFilter(const std::wstring& selectedId,
     return hr;
 }
 
+#endif
+#if 0  // Moved to capture/DirectShowHelpers.cpp.
 static HRESULT FindOutputPinByName(IBaseFilter* filter, const wchar_t* name, IPin** out) {
     if (!filter || !out) return E_POINTER;
     *out = nullptr;
@@ -1350,6 +1239,7 @@ static void ReportConnectedAudioAllocator(IPin* inputPin) {
     SafeRelease(allocator);
     SafeRelease(memoryInput);
 }
+#endif
 
 // -----------------------------------------------------------------------------
 // WASAPI render thread (user-selectable Shared or Exclusive mode)
@@ -1927,12 +1817,6 @@ private:
     std::atomic<bool> surfaceCapabilityProbed_{false};
     LatestNv12Sample* sampleSlot_ = nullptr;
 };
-
-static void DeleteMediaType(AM_MEDIA_TYPE* mediaType) {
-    if (!mediaType) return;
-    FreeMediaType(*mediaType);
-    CoTaskMemFree(mediaType);
-}
 
 // Experimental compressed compatibility path. DirectShow still owns device
 // capture and supplies the newest compressed access unit; a synchronous Media
@@ -3473,7 +3357,9 @@ static bool UnifiedCaptureRenderLoop(HWND host) {
         if (FAILED(hr = GetFirstPin(audioNullRenderer, PINDIR_INPUT,
                                     &audioNullIn))) break;
         if (FAILED(hr = graph->Connect(audioPin, audioGrabberIn))) break;
-        ReportConnectedAudioAllocator(audioGrabberIn);
+        ReportConnectedAudioAllocator(audioGrabberIn,
+                                      g_audioCaptureAllocatorFrames,
+                                      g_audioCaptureAllocatorBuffers);
         if (FAILED(hr = graph->Connect(audioGrabberOut, audioNullIn))) break;
 
         initializationStage = L"connect and start capture graph";
