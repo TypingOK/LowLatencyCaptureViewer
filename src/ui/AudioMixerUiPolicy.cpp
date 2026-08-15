@@ -25,16 +25,21 @@ AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi,
     const auto s = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi), 96); };
     AudioMixerLayout layout{};
     const int left=s(18), right=clientSize.cx-s(18);
+    const int rightPanelLeft=clientSize.cx-s(200), gainRight=rightPanelLeft-s(20);
+    for(int i=0;i<3;++i){const int y=s(14+i*40);layout.gainLabelRects[i]={left,y+s(4),left+s(62),y+s(28)};layout.gainSliderRects[i]={left+s(67),y,gainRight-s(80),y+s(30)};layout.gainEditRects[i]={gainRight-s(72),y+s(2),gainRight-s(12),y+s(28)};layout.gainPercentRects[i]={gainRight-s(8),y+s(4),gainRight+s(14),y+s(26)};}
+    layout.muteRect={rightPanelLeft,s(16),rightPanelLeft+s(90),s(42)};
+    layout.modeRect={rightPanelLeft,s(54),right,s(180)};
+    for(int i=0;i<6;++i){const int x=left+i*s(86);layout.commandRects[i]={x,s(140),x+s(80),s(170)};}
     layout.connectionRect={left,s(184),right,s(206)};
     layout.inputRect={left,s(210),right,s(232)};
     layout.outputRect={left,s(236),right,s(258)};
-    layout.meterRect={left,s(274),right,s(320)};
-    layout.clipRect={right-s(180),s(258),right,s(276)};
+    layout.meterRect={left,s(282),right,s(328)};
+    layout.clipRect={right-s(180),s(260),right,s(278)};
     const int diagnosticHeight=diagnosticsVisible?s(166):0;
     const int bottom=clientSize.cy-s(12);
     if(diagnosticsVisible) layout.diagnosticsRect={left,bottom-diagnosticHeight,right,bottom};
     const int spectrumBottom=diagnosticsVisible?layout.diagnosticsRect.top-s(14):bottom;
-    layout.spectrumRect={left,s(334),right,spectrumBottom};
+    layout.spectrumRect={left,s(342),right,spectrumBottom};
     return layout;
 }
 

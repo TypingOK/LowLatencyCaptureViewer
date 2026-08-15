@@ -1623,7 +1623,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             UpdateRunModeUi(state);
             return 0;
         }
-        if(LOWORD(wParam)==IDC_SETTINGS_AUDIO_ONLY_HELP&&HIWORD(wParam)==BN_CLICKED){ShowAudioOnlyHelp(GetModuleHandleW(nullptr),hwnd,1,ActiveSettings().audioOnlyHelpVersionSeen,false);return 0;}
+        if(LOWORD(wParam)==IDC_SETTINGS_AUDIO_ONLY_HELP&&HIWORD(wParam)==BN_CLICKED){ShowAudioOnlyHelp(GetModuleHandleW(nullptr),hwnd,1,ActiveSettings().audioOnlyHelpVersionSeen,AudioOnlyHelpInvocation::Manual);return 0;}
         if (LOWORD(wParam) == IDC_SETTINGS_AUDIO &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             RememberCurrentBufferChoice(state);

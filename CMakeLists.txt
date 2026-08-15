@@ -304,6 +304,8 @@ target_link_libraries(LowLatencyCaptureViewer PRIVATE
     shell32
     mfplat
     mfuuid
+    uxtheme
+    dwmapi
 )
 
 if (MSVC)

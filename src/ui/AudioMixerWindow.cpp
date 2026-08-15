@@ -10,6 +10,8 @@
 #include <new>
 #include <span>
 #include <string>
+#include <uxtheme.h>
+#include <dwmapi.h>
 
 namespace {
 constexpr wchar_t kClassName[] = L"LowLatencyCaptureViewerAudioMixerClass";
@@ -56,6 +58,11 @@ void Brushes(State& s){
   if(s.background)DeleteObject(s.background); if(s.field)DeleteObject(s.field);
   s.background=CreateSolidBrush(Dark(s)?RGB(24,24,24):GetSysColor(COLOR_WINDOW));
   s.field=CreateSolidBrush(Dark(s)?RGB(40,40,40):GetSysColor(COLOR_WINDOW));
+}
+void ApplyTheme(State& s,HWND h){
+  Brushes(s);const BOOL dark=Dark(s);DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
+  EnumChildWindows(h,[](HWND c,LPARAM p){SetWindowTheme(c,p?L"DarkMode_Explorer":L"Explorer",nullptr);return TRUE;},dark?1:0);
+  RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_FRAME);
 }
 int Sc(const State &s, int v) { return MulDiv(v, static_cast<int>(s.dpi), 96); }
 State *St(HWND h) {
@@ -109,23 +116,12 @@ void Font(State &s, HWND h) {
       reinterpret_cast<LPARAM>(s.font));
 }
 void Layout(State &s, HWND h) {
-  RECT client{};GetClientRect(h,&client);const int cw=client.right;
-  auto mv = [&](int id, int x, int y, int w, int z) {
-    if (HWND c = GetDlgItem(h, id))
-      MoveWindow(c, Sc(s, x), Sc(s, y), Sc(s, w), Sc(s, z), TRUE);
-  };
-  mv(kMasterLabel, 18, 18, 75, 22);
-  mv(kLeftLabel, 18, 52, 75, 22);
-  mv(kRightLabel, 18, 86, 75, 22);
-  const int sliderW=(std::max)(Sc(s,240),cw-Sc(s,350));
-  mv(kMaster, 90, 14, sliderW, 30); mv(kLeft,90,48,sliderW,30); mv(kRight,90,82,sliderW,30);
-  const int editX=90+sliderW+8;
-  for(int i=0;i<3;++i){mv(kMasterEdit+i,editX,16+i*34,58,24);mv(kMasterPercent+i,editX+61,18+i*34,20,22);}
-  mv(kMute,550,18,90,24); mv(kMode,550,52,150,150);
-  mv(kDiagnostics,18,132,90,28);mv(kReset,114,132,90,28);mv(kHelp,210,132,72,28);
-  mv(kSettings,288,132,72,28);mv(kTheme,366,132,72,28);mv(kExit,444,132,72,28);
+  RECT client{};GetClientRect(h,&client);
   SIZE size{client.right,client.bottom}; auto l=CalculateAudioMixerLayout(s.diagnostics,s.dpi,size);
   auto moveRect=[&](HWND w,const RECT&r){MoveWindow(w,r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);};
+  for(int i=0;i<3;++i){moveRect(GetDlgItem(h,kMasterLabel+i),l.gainLabelRects[i]);moveRect(i==0?s.master:i==1?s.left:s.right,l.gainSliderRects[i]);moveRect(s.edits[i],l.gainEditRects[i]);moveRect(GetDlgItem(h,kMasterPercent+i),l.gainPercentRects[i]);}
+  moveRect(s.mute,l.muteRect);moveRect(s.mode,l.modeRect);
+  for(int i=0;i<6;++i)moveRect(GetDlgItem(h,kDiagnostics+i),l.commandRects[i]);
   moveRect(s.connection,l.connectionRect);moveRect(s.input,l.inputRect);moveRect(s.output,l.outputRect);moveRect(s.clip,l.clipRect);
   MoveWindow(s.status, l.diagnosticsRect.left, l.diagnosticsRect.top,
              l.diagnosticsRect.right - l.diagnosticsRect.left,
@@ -251,7 +247,7 @@ LRESULT CALLBACK Child(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
   if(id>=kMasterEdit&&id<=kRightEdit){
     if(m==WM_KEYDOWN&&(w==VK_UP||w==VK_DOWN||w==VK_PRIOR||w==VK_NEXT)){
       wchar_t t[32]{};GetWindowTextW(h,t,32);auto parsed=ParseAudioGainPercent(t);
-      const int value=AdjustAudioGainPercent(parsed.value_or(0),static_cast<UINT>(w));
+      auto* state=St(GetParent(h));const int value=AdjustAudioGainPercent(parsed.value_or(state?GainValue(*state,id-kMasterEdit):0),static_cast<UINT>(w));
       swprintf_s(t,L"%d",value);SetWindowTextW(h,t);SendMessageW(GetParent(h),kCommitGain,id,0);return 0;
     }
     if(m==WM_KEYDOWN&&w==VK_RETURN){SendMessageW(GetParent(h),kCommitGain,id,0);return 0;}
@@ -325,7 +321,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     s->clip = make(L"STATIC", L"클리핑: 0", SS_RIGHT, kClip);
     s->status = make(L"STATIC", L"", SS_LEFT, kStatus);
     Font(*s, h);
-    Brushes(*s);
+    ApplyTheme(*s,h);
     Layout(*s, h);
     Enable(*s, true);
     SetTimer(h, kTimer, 50, nullptr);
@@ -336,8 +332,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       Refresh(*s, h);
     return 0;
   case WM_HSCROLL:
-    if (s)
-      Apply(*s);
+    if(s){Apply(*s);const auto values=s->runtime->controls.Load();SetGainText(*s,0,values.masterPercent);SetGainText(*s,1,values.leftPercent);SetGainText(*s,2,values.rightPercent);}
     return 0;
   case kToggle:
     SendMessageW(h, WM_COMMAND, kDiagnostics, 0);
@@ -363,12 +358,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case kHelp:
       ShowAudioOnlyHelp(GetModuleHandleW(nullptr), h, 1,
-                        s->runtime->settings.audioOnlyHelpVersionSeen,false);
+                        s->runtime->settings.audioOnlyHelpVersionSeen,AudioOnlyHelpInvocation::Manual);
       return 0;
     case kTheme:
       s->runtime->settings.audioMixerTheme=Dark(*s)?AudioMixerTheme::Light:AudioMixerTheme::Dark;
-      Brushes(*s);SetWindowTextW(s->theme,AudioMixerThemeActionLabel(s->runtime->settings.audioMixerTheme).data());
-      RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return 0;
+      SetWindowTextW(s->theme,AudioMixerThemeActionLabel(s->runtime->settings.audioMixerTheme).data());ApplyTheme(*s,h);return 0;
     case kSettings:
       s->runtime->restartToSettings.store(true, std::memory_order_release);
       DestroyWindow(h);

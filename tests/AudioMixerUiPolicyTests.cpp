@@ -31,12 +31,14 @@ int wmain() {
     REQUIRE(collapsed.connectionRect.bottom <= collapsed.inputRect.top);
     REQUIRE(collapsed.inputRect.bottom <= collapsed.outputRect.top);
     REQUIRE(collapsed.outputRect.bottom <= collapsed.meterRect.top);
-    REQUIRE(collapsed.clipRect.right <= collapsed.meterRect.right);
+    REQUIRE(collapsed.clipRect.bottom <= collapsed.meterRect.top);
+    for(int i=0;i<3;++i){REQUIRE(collapsed.gainSliderRects[i].right<=collapsed.gainEditRects[i].left);REQUIRE(collapsed.gainPercentRects[i].right<=collapsed.muteRect.left);}
     REQUIRE(collapsed.spectrumRect.bottom <= collapsedSize.minimumClient.cy);
     REQUIRE(IsRectEmpty(&collapsed.diagnosticsRect));
     const auto expandedSize = CalculateAudioMixerSizePolicy(true, 144);
     REQUIRE(expandedSize.minimumClient.cx == 1080 && expandedSize.minimumClient.cy == 900);
     const auto expanded = CalculateAudioMixerLayout(true, 144, expandedSize.minimumClient);
+    for(int i=0;i<3;++i){REQUIRE(expanded.gainSliderRects[i].right<=expanded.gainEditRects[i].left);REQUIRE(expanded.gainPercentRects[i].right<=expanded.muteRect.left);}
     REQUIRE(expanded.spectrumRect.bottom <= expanded.diagnosticsRect.top);
     REQUIRE(expanded.diagnosticsRect.bottom <= expandedSize.minimumClient.cy);
     const auto large = CalculateAudioMixerLayout(false, 96, {1000, 700});

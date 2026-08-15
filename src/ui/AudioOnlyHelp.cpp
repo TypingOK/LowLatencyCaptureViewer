@@ -1,7 +1,8 @@
 #include "ui/AudioOnlyHelp.h"
 
 bool ShowAudioOnlyHelp(HINSTANCE, HWND owner, int currentVersion,
-                       int& versionSeen, bool allowSuppression) {
+                       int& versionSeen, AudioOnlyHelpInvocation invocation) {
+    const bool allowSuppression=invocation==AudioOnlyHelpInvocation::FirstRun;
     const wchar_t* text =
         L"오디오 전용 모드는 영상 프리뷰를 만들지 않지만 오디오 지연 감소를 "
         L"보장하지 않습니다.\n\n"

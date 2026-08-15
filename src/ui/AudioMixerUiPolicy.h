@@ -8,6 +8,13 @@
 struct AudioMixerSizePolicy { SIZE minimumClient{}; SIZE defaultClient{}; };
 
 struct AudioMixerLayout {
+    RECT gainLabelRects[3]{};
+    RECT gainSliderRects[3]{};
+    RECT gainEditRects[3]{};
+    RECT gainPercentRects[3]{};
+    RECT muteRect{};
+    RECT modeRect{};
+    RECT commandRects[6]{};
     RECT connectionRect{};
     RECT inputRect{};
     RECT outputRect{};
