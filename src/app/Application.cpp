@@ -31,6 +31,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 static constexpr uint64_t kOsdTrackingWarmupMs = 2000;
 static constexpr uint64_t kAudioTrackingWarmupMs = 5000;
 
+namespace {
+class ActiveWasapiRendererScope {
+public:
+    ActiveWasapiRendererScope(WasapiRenderer*& slot, WasapiRenderer& renderer)
+        : slot_(slot) {
+        slot_ = &renderer;
+    }
+    ~ActiveWasapiRendererScope() { slot_ = nullptr; }
+    ActiveWasapiRendererScope(const ActiveWasapiRendererScope&) = delete;
+    ActiveWasapiRendererScope& operator=(const ActiveWasapiRendererScope&) = delete;
+private:
+    WasapiRenderer*& slot_;
+};
+}
+
 int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
                    ApplicationRuntime& runtime) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -49,7 +64,8 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         runtime.capture.audioLastCaptureCallbackMs, runtime.audioLatePacketUnderruns,
         runtime.audioResamplerUnderruns, runtime.defaultAudioEndpointGeneration,
         runtime.underruns, runtime.capture.audioTrackingStartMs, runtime.capture.overlayGeneration});
-    runtime.activeWasapiRenderer = &wasapiRenderer;
+    ActiveWasapiRendererScope activeRendererScope(
+        runtime.activeWasapiRenderer, wasapiRenderer);
     runtime.capture.volumePercent.store(runtime.capture.settings.volumePercent, std::memory_order_release);
     const LaunchOptions launchOptions = ParseLaunchOptions(commandLine);
     const bool smokeTest = launchOptions.smokeTest;
@@ -321,7 +337,6 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
 
     wasapiRenderer.Stop();
     if (unifiedCaptureThread.joinable()) unifiedCaptureThread.join();
-    runtime.activeWasapiRenderer = nullptr;
     if (smokeTestStopper.joinable()) smokeTestStopper.join();
     if (smokeTest) {
         fwprintf(stderr,
