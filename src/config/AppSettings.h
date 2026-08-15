@@ -16,6 +16,7 @@ struct AppSettings {
     int rightVolumePercent = 100;
     AudioChannelMode channelMode = AudioChannelMode::Stereo;
     bool audioMuted = false;
+    AudioMixerTheme audioMixerTheme = AudioMixerTheme::Light;
     bool allowVolumeBoost = false;
     VolumeHudPosition volumeHudPosition = VolumeHudPosition::TopLeft;
     bool muteWhenBackground = false;

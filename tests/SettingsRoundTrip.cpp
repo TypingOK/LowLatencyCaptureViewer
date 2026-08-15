@@ -55,6 +55,7 @@ void AssertEqual(const AppSettings& actual, const AppSettings& expected) {
     REQUIRE(actual.volumePercent == expected.volumePercent); REQUIRE(actual.allowVolumeBoost == expected.allowVolumeBoost);
     REQUIRE(actual.leftVolumePercent == expected.leftVolumePercent); REQUIRE(actual.rightVolumePercent == expected.rightVolumePercent);
     REQUIRE(actual.channelMode == expected.channelMode); REQUIRE(actual.audioMuted == expected.audioMuted);
+    REQUIRE(actual.audioMixerTheme == expected.audioMixerTheme);
     REQUIRE(actual.volumeHudPosition == expected.volumeHudPosition); REQUIRE(actual.muteWhenBackground == expected.muteWhenBackground);
     REQUIRE(actual.presentationMode == expected.presentationMode); REQUIRE(actual.scalingMode == expected.scalingMode);
     REQUIRE(actual.videoPreset == expected.videoPreset); REQUIRE(actual.pixelFormat == expected.pixelFormat);
@@ -85,6 +86,7 @@ int wmain() {
     expected.rightVolumePercent = 75;
     expected.channelMode = AudioChannelMode::Swap;
     expected.audioMuted = true;
+    expected.audioMixerTheme = AudioMixerTheme::Dark;
     expected.allowVolumeBoost = true;
     expected.volumeHudPosition = VolumeHudPosition::BottomRight;
     expected.muteWhenBackground = true;
@@ -124,6 +126,7 @@ int wmain() {
     REQUIRE(fresh.rightVolumePercent == 100);
     REQUIRE(fresh.channelMode == AudioChannelMode::Stereo);
     REQUIRE(!fresh.audioMuted);
+    REQUIRE(fresh.audioMixerTheme == AudioMixerTheme::Light);
     REQUIRE(!fresh.saveLog);
 
     REQUIRE(SaveSettingsTo(expected, path));
@@ -151,6 +154,8 @@ int wmain() {
     REQUIRE(malformed.leftVolumePercent == 100);
     REQUIRE(malformed.rightVolumePercent == 100);
     REQUIRE(malformed.channelMode == AudioChannelMode::Stereo);
+    REQUIRE(WritePrivateProfileStringW(L"Audio", L"MixerTheme", L"Unknown", path.c_str()) != 0);
+    REQUIRE(LoadSettingsFrom(path).audioMixerTheme == AudioMixerTheme::Light);
 
     return 0;
 }

@@ -63,7 +63,7 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
     wchar_t windowSnap[8]{}, windowX[32]{}, windowY[32]{}, monitorDevice[64]{};
     wchar_t saveLog[8]{}, showDiagnosticConsole[8]{}, skipStartupSettings[8]{};
     wchar_t runMode[32]{}, audioOnlyHelpVersionSeen[16]{}, leftVolume[16]{}, rightVolume[16]{};
-    wchar_t channelMode[32]{}, audioMuted[8]{};
+    wchar_t channelMode[32]{}, audioMuted[8]{}, mixerTheme[16]{};
 
     ReadIni(path, L"General", L"Language", L"Auto", language);
     ReadIni(path, L"General", L"SkipStartupSettings", L"0", skipStartupSettings);
@@ -79,6 +79,7 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
     ReadIni(path, L"Audio", L"RightVolume", L"100", rightVolume);
     ReadIni(path, L"Audio", L"ChannelMode", L"Stereo", channelMode);
     ReadIni(path, L"Audio", L"Muted", L"0", audioMuted);
+    ReadIni(path, L"Audio", L"MixerTheme", L"Light", mixerTheme);
     ReadIni(path, L"Audio", L"AllowVolumeBoost", L"0", allowVolumeBoost);
     ReadIni(path, L"Audio", L"VolumeHudPosition", L"TopLeft", volumeHudPosition);
     ReadIni(path, L"Audio", L"MuteWhenBackground", L"0", muteWhenBackground);
@@ -107,6 +108,8 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
     settings.audioOnlyHelpVersionSeen = std::max(0, static_cast<int>(wcstol(audioOnlyHelpVersionSeen, nullptr, 10)));
     settings.audioMode = _wcsicmp(audio, L"Exclusive") == 0 ?
         AudioMode::WasapiExclusive : AudioMode::WasapiShared;
+    settings.audioMixerTheme = _wcsicmp(mixerTheme, L"Dark") == 0 ?
+        AudioMixerTheme::Dark : AudioMixerTheme::Light;
     const int requestedBufferMs = static_cast<int>(wcstol(bufferMs, nullptr, 10));
     for (const int option : kWasapiBufferOptionsMs) {
         if (requestedBufferMs == option) { settings.wasapiBufferMs = option; break; }
@@ -207,6 +210,7 @@ bool SaveSettingsTo(const AppSettings& settings, const std::wstring& path) {
     write(L"Audio", L"PcmQueueTargetMs", pcmQueueTargetMs); write(L"Audio", L"Volume", volume);
     write(L"Audio", L"LeftVolume", leftVolume); write(L"Audio", L"RightVolume", rightVolume);
     write(L"Audio", L"ChannelMode", channelMode); write(L"Audio", L"Muted", settings.audioMuted ? L"1" : L"0");
+    write(L"Audio", L"MixerTheme", settings.audioMixerTheme == AudioMixerTheme::Dark ? L"Dark" : L"Light");
     write(L"Audio", L"AllowVolumeBoost", settings.allowVolumeBoost ? L"1" : L"0"); write(L"Audio", L"VolumeHudPosition", hudPosition);
     write(L"Audio", L"MuteWhenBackground", settings.muteWhenBackground ? L"1" : L"0"); write(L"Audio", L"OutputDeviceId", settings.audioOutputDeviceId.c_str());
     write(L"Video", L"Resolution", resolution); write(L"Video", L"CaptureDeviceId", settings.captureDeviceId.c_str());
