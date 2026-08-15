@@ -36,8 +36,9 @@ int wmain() {
     if (stats.Snapshot().samples != 1) return 5;
 
     // Each reset request is acknowledged only after the producer has executed
-    // Observe.  This handshake guarantees 2,000 reset/Observe overlaps rather
-    // than merely hoping the scheduler overlaps two short loops.
+    // Observe. This handshake guarantees that Observe consumes all 2,000 reset
+    // requests while the snapshot reader runs, instead of relying on scheduler
+    // timing between two independent short loops.
     AudioLatencyStats concurrent;
     std::barrier start(3);
     std::atomic<uint64_t> requested{0};

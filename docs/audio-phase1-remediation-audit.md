@@ -61,7 +61,8 @@ require the user-operated measurement planned for Task 9.
 - Fresh/empty INI defaults and full settings round-trip are checked in
   `SettingsRoundTripTests` (`tests/SettingsRoundTrip.cpp:119-162`).
 - Latency reset publication is exercised with reset writers concurrent with the
-  observation and snapshot threads (`tests/AudioLatencyStatsTests.cpp:5`).
+  snapshot reader, while a request/acknowledgement handshake guarantees every
+  reset is consumed by `Observe` (`tests/AudioLatencyStatsTests.cpp:38-87`).
 - PCM format tests cover legacy PCM, valid extensible PCM, float subtype,
   undersized extensible metadata, a real six-channel layout, wrong rate and wrong
   channel count (`tests/PcmAudioBranchTests.cpp:14-22`). A real COM graph test
