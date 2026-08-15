@@ -363,7 +363,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case kHelp:
       ShowAudioOnlyHelp(GetModuleHandleW(nullptr), h, 1,
-                        s->runtime->settings.audioOnlyHelpVersionSeen);
+                        s->runtime->settings.audioOnlyHelpVersionSeen,false);
       return 0;
     case kTheme:
       s->runtime->settings.audioMixerTheme=Dark(*s)?AudioMixerTheme::Light:AudioMixerTheme::Dark;

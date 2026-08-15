@@ -269,7 +269,7 @@ if (BUILD_TESTING)
     endif()
     add_test(NAME OutputLayoutTests COMMAND OutputLayoutTests)
 
-    add_executable(ApplicationTests tests/ApplicationTests.cpp src/app/LaunchOptions.cpp)
+    add_executable(ApplicationTests tests/ApplicationTests.cpp src/app/LaunchOptions.cpp src/app/ApplicationPolicy.cpp)
     target_include_directories(ApplicationTests PRIVATE src)
     set_target_properties(ApplicationTests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_compile_definitions(ApplicationTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)

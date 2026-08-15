@@ -1,4 +1,5 @@
 #include "app/Application.h"
+#include "app/ApplicationPolicy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +57,7 @@ void TestStartupSettingsTruthTable() {
     REQUIRE(!ShouldShowStartupSettings(normal, false, true));
     REQUIRE(ShouldShowStartupSettings(normal, true, true));
 }
+void TestAudioMixerSmokeAbsenceMarkers(){const auto text=AudioMixerSmokeAbsenceMarkers();for(const wchar_t* token:{L"capture-graph=not-created",L"video-pin=not-created",L"media-foundation-decoder=not-created",L"d3d11=not-created",L"swapchain=not-created",L"video-processor-blt=not-called",L"present=not-called"})REQUIRE(text.find(token)!=std::wstring_view::npos);}
 }
 
 int wmain() {
@@ -65,5 +67,6 @@ int wmain() {
     TestAudioMixerSmokeModeIsIndependentFromVideoSmokeModes();
     TestSmokeVariantsPreserveSubstringCompatibility();
     TestStartupSettingsTruthTable();
+    TestAudioMixerSmokeAbsenceMarkers();
     return 0;
 }

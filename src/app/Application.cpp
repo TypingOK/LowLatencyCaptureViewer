@@ -58,8 +58,7 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
     if (!smokeLog) return 1;
     {
         fwprintf(smokeLog, L"mode=audio-mixer-ui-only\n");
-        fwprintf(smokeLog, L"capture-graph=not-created\nvideo-pin=not-created\n");
-        fwprintf(smokeLog, L"d3d11=not-created\nswapchain=not-created\n");
+        fwprintf(smokeLog,L"%.*s",static_cast<int>(AudioMixerSmokeAbsenceMarkers().size()),AudioMixerSmokeAbsenceMarkers().data());
         fflush(smokeLog);
     }
     runtime.capture.settings.runMode = RunMode::AudioOnly;

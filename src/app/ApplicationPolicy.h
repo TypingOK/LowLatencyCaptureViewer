@@ -2,6 +2,7 @@
 #include "app/AppTypes.h"
 #include "config/AppSettings.h"
 #include <cstdint>
+#include <string_view>
 enum class StartupSurface { Viewer, AudioMixer };
 StartupSurface StartupSurfaceFor(RunMode mode) noexcept;
 bool RequiresVideoHost(RunMode mode) noexcept;
@@ -15,3 +16,4 @@ struct AudioOnlyWorkerShutdown {
 void StopAudioOnlyWorkers(const AudioOnlyWorkerShutdown &shutdown) noexcept;
 void RestoreVideoSettingsForAudioOnly(AppSettings &target,
                                       const AppSettings &saved);
+std::wstring_view AudioMixerSmokeAbsenceMarkers() noexcept;

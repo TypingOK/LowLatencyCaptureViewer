@@ -1,4 +1,5 @@
 #include "ui/SettingsDialog.h"
+#include "ui/AudioOnlyHelp.h"
 #include "ui/SettingsDialogState.h"
 #include "app/AppTypes.h"
 #include "app/ApplicationPolicy.h"
@@ -75,6 +76,7 @@ constexpr int IDC_SETTINGS_VOLUME_BOOST = 2029;
 constexpr int IDC_SETTINGS_VOLUME_BOOST_HELP = 2030;
 constexpr int IDC_SETTINGS_ADVANCED_TOGGLE = 2031;
 constexpr int IDC_SETTINGS_RUN_MODE = 2032;
+constexpr int IDC_SETTINGS_AUDIO_ONLY_HELP = 2033;
 constexpr UINT WM_AUDIOCLIENT3_PROBE_COMPLETE = WM_APP + 73;
 constexpr UINT WM_SETTINGS_TOOLTIP_SHOW = WM_APP + 74;
 constexpr UINT WM_SETTINGS_TOOLTIP_HIDE = WM_APP + 75;
@@ -164,6 +166,7 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
         PlaceSettingsControl(state->skipStartupHint, 44, 252, 431, 42, dpi);
         PlaceSettingsControl(state->runModeLabel, 24, 316, 80, 24, dpi);
         PlaceSettingsControl(state->runModeCombo, 105, 312, 185, 100, dpi);
+        PlaceSettingsControl(state->audioOnlyHelpButton,300,312,150,26,dpi);
         PlaceSettingsControl(state->advancedToggle, 300, 316, 175, 28, dpi);
         PlaceSettingsControl(state->versionWatermark, 24, 466, 260, 20, dpi);
 
@@ -219,6 +222,7 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->skipStartupHint, 44, 484, 431, 42, dpi);
     PlaceSettingsControl(state->runModeLabel, 24, 540, 80, 24, dpi);
     PlaceSettingsControl(state->runModeCombo, 105, 536, 185, 100, dpi);
+    PlaceSettingsControl(state->audioOnlyHelpButton,300,536,150,26,dpi);
     PlaceSettingsControl(state->advancedToggle, 300, 540, 175, 28, dpi);
     PlaceSettingsControl(state->versionWatermark, 24, 596, 260, 20, dpi);
 
@@ -623,6 +627,7 @@ static void UpdateRunModeUi(SettingsDialogState* state) {
              state->windowSnapCheck}) {
         SetSettingsControlVisible(control,!audioOnly);
     }
+    SetSettingsControlVisible(state->audioOnlyHelpButton,audioOnly);
     if (!audioOnly) { UpdateVideoCapabilityStatus(state); return; }
     const auto probe=ProbeExactCapturePcm(SelectedCaptureDeviceId(state),
                                          SelectedCaptureAudioDeviceId(state));
@@ -1274,6 +1279,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             reinterpret_cast<HMENU>(
                 static_cast<INT_PTR>(IDC_SETTINGS_ADVANCED_TOGGLE)),
             instance, nullptr);
+        state->audioOnlyHelpButton=CreateWindowExW(0,L"BUTTON",UI_TEXT(L"오디오 전용 도움말"),WS_CHILD|WS_VISIBLE|WS_TABSTOP,300,496,150,26,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_AUDIO_ONLY_HELP)),instance,nullptr);
         state->versionWatermark = CreateWindowExW(
             0, L"STATIC", kAppVersionLabel,
             WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
@@ -1617,6 +1623,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             UpdateRunModeUi(state);
             return 0;
         }
+        if(LOWORD(wParam)==IDC_SETTINGS_AUDIO_ONLY_HELP&&HIWORD(wParam)==BN_CLICKED){ShowAudioOnlyHelp(GetModuleHandleW(nullptr),hwnd,1,ActiveSettings().audioOnlyHelpVersionSeen,false);return 0;}
         if (LOWORD(wParam) == IDC_SETTINGS_AUDIO &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             RememberCurrentBufferChoice(state);

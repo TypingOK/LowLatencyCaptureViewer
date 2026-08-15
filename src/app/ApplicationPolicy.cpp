@@ -35,3 +35,4 @@ void RestoreVideoSettingsForAudioOnly(AppSettings &target,
   target.windowY = saved.windowY;
   target.monitorDevice = saved.monitorDevice;
 }
+std::wstring_view AudioMixerSmokeAbsenceMarkers() noexcept{return L"capture-graph=not-created\nvideo-pin=not-created\nmedia-foundation-decoder=not-created\nd3d11=not-created\nswapchain=not-created\nvideo-processor-blt=not-called\npresent=not-called\n";}
