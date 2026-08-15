@@ -471,6 +471,13 @@ Task 9 selectable audio-only verification (2026-08-15):
 - Clean Visual Studio 2022 x64 Release configure/build completed in
   build-audio-only-final with MSVC 19.44.35228.0 and /W4.
 - CTest Release completed 16/16 tests with zero failures.
+
+Audio mixer UI polish verification (2026-08-15):
+- Fresh Visual Studio 2022 x64 configure and Release build completed in
+  build-audio-mixer-ui-final with MSVC 19.44.35228.0.
+- CTest Release completed 16/16 tests with zero failures.
+- The UI-only smoke completed with all video/MF/D3D absence markers and
+  result=success. Hardware latency remains 사용자 측정 대기.
 - The 10-second audio-mixer UI-only smoke completed with result=success and
   explicitly reported capture graph, video pin, D3D11, and swapchain not created.
 - LoggerTests covered disabled logging, managed-name filtering, rotation,

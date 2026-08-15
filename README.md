@@ -130,6 +130,9 @@ even when its selected mode is supported.
 The same executable offers **Video + Audio** and **Audio Only** in Settings.
 Audio Only opens a minimizable mixer and does not create a preview window,
 video capture branch, Media Foundation decoder, D3D11 renderer, or swapchain.
+The mixer is freely resizable above a safe minimum. Master, left, and right
+gain can be adjusted by slider or exact 0-200 percent numeric entry, and the
+persisted Light/Dark button changes only the mixer appearance.
 It retains the same single PCM ring and WASAPI playback path.
 
 Removing the video preview does not guarantee lower audio latency. The displayed
