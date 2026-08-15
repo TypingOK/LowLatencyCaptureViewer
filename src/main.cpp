@@ -5261,7 +5261,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
         g_audioUnderrunFrames, g_audioLastUnderrunMs,
         g_audioLastCaptureCallbackMs, g_audioLatePacketUnderruns,
         g_audioResamplerUnderruns, g_defaultAudioEndpointGeneration,
-        g_underruns, g_audioTrackingStartMs});
+        g_underruns, g_audioTrackingStartMs, g_overlayGeneration});
     g_activeWasapiRenderer = &wasapiRenderer;
     g_volumePercent.store(g_settings.volumePercent, std::memory_order_release);
     const bool smokeTest = commandLine &&
@@ -5431,7 +5431,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
 
     // One DirectShow graph owns one selected capture-filter instance and both
     // its video and audio branches. WASAPI remains an independent consumer.
-    wasapiRenderer.Start(g_settings);
+    if (!wasapiRenderer.Start(g_settings)) {
+        fwprintf(stderr, L"[audio] failed to start WASAPI renderer thread.\n");
+    }
     std::thread unifiedCaptureThread([hwnd, smokeTest]() {
         if (!UnifiedCaptureRenderLoop(g_videoHost) && g_running.load()) {
             fwprintf(stderr, L"[capture] single capture graph stopped.\n");
@@ -5531,8 +5533,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
     g_running.store(false);
 
     wasapiRenderer.Stop();
-    g_activeWasapiRenderer = nullptr;
     if (unifiedCaptureThread.joinable()) unifiedCaptureThread.join();
+    g_activeWasapiRenderer = nullptr;
     if (smokeTestStopper.joinable()) smokeTestStopper.join();
     if (smokeTest) {
         fwprintf(stderr,

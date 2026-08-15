@@ -70,8 +70,7 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
         if (FAILED(hr)) { LogHr(L"GetConfiguredAudioEndpoint", hr); break; }
         std::wstring outputName = AudioEndpointFriendlyName(dev);
         if (outputName.empty()) {
-            outputName = settings_.audioOutputDeviceId.empty()
-                ? L"Windows 기본 장치" : L"선택한 출력 장치";
+            outputName = ActiveEndpointName();
         }
         fwprintf(stderr, L"[audio] output endpoint: %s%s\n",
                  outputName.c_str(),
@@ -446,7 +445,6 @@ bool WasapiRenderer::Start(const AppSettings& settings) {
     if (running_.exchange(true, std::memory_order_acq_rel)) return false;
     settings_ = settings;
     volumePercent_.store(settings.volumePercent, std::memory_order_release);
-    backgroundMuted_.store(false, std::memory_order_release);
     stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!stopEvent_) { running_.store(false, std::memory_order_release); return false; }
     thread_ = std::thread(&WasapiRenderer::ThreadMain, this);
@@ -464,4 +462,10 @@ void WasapiRenderer::SetVolume(int percent) { volumePercent_.store(percent, std:
 void WasapiRenderer::SetBackgroundMuted(bool muted) { backgroundMuted_.store(muted, std::memory_order_release); }
 void WasapiRenderer::SetInitialEndpointName(std::wstring name) { SetActiveEndpointName(std::move(name)); }
 std::wstring WasapiRenderer::ActiveEndpointName() const { std::lock_guard<std::mutex> lock(endpointNameMutex_); return activeEndpointName_; }
-void WasapiRenderer::SetActiveEndpointName(std::wstring name) { std::lock_guard<std::mutex> lock(endpointNameMutex_); activeEndpointName_ = std::move(name); }
+void WasapiRenderer::SetActiveEndpointName(std::wstring name) {
+    {
+        std::lock_guard<std::mutex> lock(endpointNameMutex_);
+        activeEndpointName_ = std::move(name);
+    }
+    context_.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+}
