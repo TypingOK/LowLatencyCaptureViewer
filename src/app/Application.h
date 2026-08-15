@@ -1,6 +1,12 @@
 #pragma once
 
 #include <windows.h>
+#include <atomic>
+
+#include "capture/CaptureGraphRuntime.h"
+#include "ui/ViewerWindowState.h"
+
+class WasapiRenderer;
 
 struct LaunchOptions {
     bool smokeTest = false;
@@ -13,3 +19,30 @@ LaunchOptions ParseLaunchOptions(PCWSTR commandLine);
 bool ShouldShowStartupSettings(const LaunchOptions& options,
                                bool shiftLaunch,
                                bool skipStartupSettings);
+
+struct ApplicationRuntime {
+    CaptureGraphRuntime& capture;
+    std::atomic<bool>& restartToSettings;
+    std::atomic<uint64_t>& osdTrackingStartMs;
+    std::atomic<UINT32>& audioActualBufferFrames;
+    std::atomic<UINT32>& audioWasapiPaddingFrames;
+    std::atomic<UINT32>& audioRingFrames;
+    std::atomic<UINT32>& audioResamplerFrames;
+    std::atomic<UINT32>& audioMinimumPreRenderFrames;
+    std::atomic<UINT32>& audioQueueTargetFrames;
+    std::atomic<int>& audioResamplePpm;
+    std::atomic<uint64_t>& audioResampledOutputFrames;
+    std::atomic<uint64_t>& audioUnderrunFrames;
+    std::atomic<uint64_t>& audioOverrunFrames;
+    std::atomic<uint64_t>& audioLastUnderrunMs;
+    std::atomic<uint64_t>& audioLatePacketUnderruns;
+    std::atomic<uint64_t>& audioResamplerUnderruns;
+    std::atomic<uint64_t>& defaultAudioEndpointGeneration;
+    std::atomic<uint64_t>& underruns;
+    WasapiRenderer*& activeWasapiRenderer;
+    HWND& videoHost;
+    ViewerWindowState& viewerWindow;
+};
+
+int RunApplication(HINSTANCE instance, PCWSTR commandLine, int show,
+                   ApplicationRuntime& runtime);

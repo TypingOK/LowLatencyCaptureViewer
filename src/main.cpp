@@ -59,6 +59,7 @@
 
 #include "app/AppTypes.h"
 #include "app/Application.h"
+#include "app/ApplicationState.h"
 #include "config/AppPaths.h"
 #include "config/AppSettings.h"
 #include "config/SettingsStore.h"
@@ -74,6 +75,7 @@
 #include "capture/AudioCaptureCallback.h"
 #include "capture/VideoCaptureCallback.h"
 #include "capture/CaptureGraph.h"
+#include "capture/CaptureGraphRuntime.h"
 #include "video/LatestVideoFrame.h"
 #include "video/VideoTypes.h"
 #include "video/CompressedDecoder.h"
@@ -82,12 +84,14 @@
 #include "ui/WindowSizing.h"
 #include "ui/ViewerWindowState.h"
 #include "ui/SettingsDialogState.h"
+#include "ui/SettingsDialog.h"
+#include "ui/ViewerWindow.h"
 
-AppSettings g_settings{};
+static ApplicationState g_app{};
 
-static bool IsEnglishUi() {
-    if (g_settings.uiLanguage == UiLanguage::English) return true;
-    if (g_settings.uiLanguage == UiLanguage::Korean) return false;
+bool IsEnglishUi() {
+    if (g_app.settings.uiLanguage == UiLanguage::English) return true;
+    if (g_app.settings.uiLanguage == UiLanguage::Korean) return false;
     wchar_t localeName[LOCALE_NAME_MAX_LENGTH]{};
     if (GetUserDefaultLocaleName(localeName, ARRAYSIZE(localeName)) > 0) {
         return _wcsnicmp(localeName, L"ko", 2) != 0;
@@ -95,7 +99,7 @@ static bool IsEnglishUi() {
     return false;
 }
 
-static const wchar_t* UiText(const wchar_t* korean) {
+const wchar_t* UiText(const wchar_t* korean) {
     if (!korean || !IsEnglishUi()) return korean;
     // The map is intentionally keyed by the existing Korean source strings.
     // This keeps settings files backward-compatible and lets the UI switch
@@ -224,62 +228,7 @@ static const wchar_t* UiText(const wchar_t* korean) {
 // data; it is only headroom. Old data is dropped if the producer overruns.
 constexpr size_t kRingFrames = 48000 / 2;
 
-static HWND g_videoHost = nullptr;
-std::atomic<bool> g_running{true};
-static std::atomic<bool> g_restartToSettings{false};
-static std::atomic<uint64_t> g_videoCapturedFrames{0};
-static std::atomic<uint64_t> g_videoPresentedFrames{0};
-static std::atomic<uint64_t> g_videoReplacedFrames{0};
-static std::atomic<int64_t> g_videoAppLatencyUs{-1};
-static std::atomic<UINT32> g_videoStride{0};
-static std::atomic<int> g_videoConfiguredFps{0};
-static std::atomic<bool> g_videoTearing{false};
-static std::atomic<bool> g_directVideoActive{false};
-static std::atomic<HRESULT> g_captureFailureHr{S_OK};
-std::atomic<UINT32> g_audioActualBufferFrames{0};
-std::atomic<UINT32> g_audioWasapiPaddingFrames{0};
-std::atomic<UINT32> g_audioCapturePacketFrames{0};
-static std::atomic<int64_t> g_audioCaptureIntervalUs{0};
-static std::atomic<LONG> g_audioCaptureAllocatorFrames{0};
-static std::atomic<LONG> g_audioCaptureAllocatorBuffers{0};
-std::atomic<UINT32> g_audioRingFrames{0};
-std::atomic<UINT32> g_audioResamplerFrames{0};
-std::atomic<int> g_audioResamplePpm{0};
-std::atomic<uint64_t> g_audioResampledOutputFrames{0};
-static std::atomic<uint64_t> g_audioCaptureCallbacks{0};
-static std::atomic<uint64_t> g_audioCaptureFrames{0};
-static std::atomic<uint64_t> g_audioCaptureIntervalTotalUs{0};
-std::atomic<uint64_t> g_audioUnderrunFrames{0};
-static std::atomic<uint64_t> g_audioOverrunFrames{0};
-static std::atomic<uint64_t> g_audioMonitorStartMs{0};
-std::atomic<uint64_t> g_audioLastUnderrunMs{0};
-static std::atomic<uint64_t> g_audioLastOverrunMs{0};
-std::atomic<uint64_t> g_audioLastCaptureCallbackMs{0};
-std::atomic<uint64_t> g_audioLatePacketUnderruns{0};
-std::atomic<uint64_t> g_audioResamplerUnderruns{0};
-std::atomic<UINT32> g_audioMinimumPreRenderFrames{UINT32_MAX};
-std::atomic<UINT32> g_audioQueueTargetFrames{0};
-std::atomic<int> g_volumePercent{100};
-std::atomic<bool> g_backgroundAudioMuted{false};
-static std::atomic<uint64_t> g_volumeHudUntilMs{0};
-static std::atomic<uint64_t> g_overlayGeneration{1};
-static std::atomic<uint64_t> g_overlayRenderedFrames{0};
-static std::atomic<double> g_osdInputFps{0.0};
-static std::atomic<double> g_osdPresentFps{0.0};
-static std::atomic<bool> g_osdVisible{false};
-static constexpr uint64_t kOsdTrackingWarmupMs = 2000;
-static constexpr uint64_t kAudioTrackingWarmupMs = 5000;
-static std::atomic<uint64_t> g_osdTrackingStartMs{UINT64_MAX};
-std::atomic<uint64_t> g_audioTrackingStartMs{UINT64_MAX};
-static std::atomic<bool> g_captureAudioAvailable{true};
-static std::wstring g_activeCaptureDeviceName = kCaptureName;
-static std::wstring g_activeCaptureAudioDeviceName;
-static std::wstring g_activeAudioOutputName = L"Windows 기본 장치";
-static std::atomic<int> g_activePixelFormat{
-    static_cast<int>(VideoPixelFormat::Nv12)};
-std::atomic<uint64_t> g_defaultAudioEndpointGeneration{0};
-static std::mutex g_activeAudioOutputMutex;
-static WasapiRenderer* g_activeWasapiRenderer = nullptr;
+
 
 // -----------------------------------------------------------------------------
 // Helpers
@@ -294,51 +243,40 @@ static void SafeRelease(T*& p) {
 
 static bool OsdTrackingActive() {
     return GetTickCount64() >=
-        g_osdTrackingStartMs.load(std::memory_order_acquire);
+        g_app.osdTrackingStartMs.load(std::memory_order_acquire);
 }
 
 bool AudioTrackingActive() {
     return GetTickCount64() >=
-        g_audioTrackingStartMs.load(std::memory_order_acquire);
+        g_app.audioTrackingStartMs.load(std::memory_order_acquire);
 }
 
 void SetActiveAudioOutputName(const std::wstring& name) {
-    std::lock_guard<std::mutex> lock(g_activeAudioOutputMutex);
-    g_activeAudioOutputName = name;
-    g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(g_app.activeAudioOutputMutex);
+    g_app.activeAudioOutputName = name;
+    g_app.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
 static std::wstring ActiveAudioOutputName() {
-    if (g_activeWasapiRenderer) return g_activeWasapiRenderer->ActiveEndpointName();
-    std::lock_guard<std::mutex> lock(g_activeAudioOutputMutex);
-    return g_activeAudioOutputName;
+    if (g_app.activeWasapiRenderer) return g_app.activeWasapiRenderer->ActiveEndpointName();
+    std::lock_guard<std::mutex> lock(g_app.activeAudioOutputMutex);
+    return g_app.activeAudioOutputName;
 }
 
-static WAVEFORMATEX PcmOutputFormat() {
-    WAVEFORMATEX wf{};
-    wf.wFormatTag = WAVE_FORMAT_PCM;
-    wf.nChannels = kChannels;
-    wf.nSamplesPerSec = kSampleRate;
-    wf.wBitsPerSample = kBitsPerSample;
-    wf.nBlockAlign = wf.nChannels * wf.wBitsPerSample / 8;
-    wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
-    return wf;
-}
-
-static const VideoPresetInfo& CurrentVideoPreset() {
+const VideoPresetInfo& CurrentVideoPreset() {
     for (const auto& info : kVideoPresets) {
-        if (info.preset == g_settings.videoPreset) return info;
+        if (info.preset == g_app.settings.videoPreset) return info;
     }
     return kVideoPresets[0];
 }
 
 static int RequestedVideoFrameRate() {
-    return g_settings.videoFrameRate > 0
-               ? g_settings.videoFrameRate
+    return g_app.settings.videoFrameRate > 0
+               ? g_app.settings.videoFrameRate
                : CurrentVideoPreset().framerate;
 }
 
-static int RelativeScaleForMonitor(HMONITOR monitor) {
+int RelativeScaleForMonitor(HMONITOR monitor) {
     MONITORINFO info{sizeof(info)};
     if (!monitor || !GetMonitorInfoW(monitor, &info)) return 0;
     const int monitorWidth = info.rcMonitor.right - info.rcMonitor.left;
@@ -360,9 +298,7 @@ static int RelativeScaleForMonitor(HMONITOR monitor) {
 // The callback copies only the delivered PCM packet and never blocks capture.
 // -----------------------------------------------------------------------------
 
-PcmRingBuffer g_ring(kRingFrames, g_audioRingFrames,
-                            g_audioOverrunFrames, g_audioLastOverrunMs);
-std::atomic<uint64_t> g_underruns{0};
+
 
 // -----------------------------------------------------------------------------
 // Sample Grabber callback
@@ -386,7 +322,7 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight);
 // This runs only while the settings dialog is open. It enumerates the chosen
 // DirectShow filter's advertised output pins without building or running a
 // graph, so it cannot add capture-time latency or steady-state overhead.
-static InternalCaptureAudioProbe ProbeInternalCaptureAudio(
+InternalCaptureAudioProbe ProbeInternalCaptureAudio(
     const std::wstring& captureDeviceId) {
     InternalCaptureAudioProbe probe{};
     HRESULT initHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -426,20 +362,20 @@ static void UpdateConfiguredVideoTitle(HWND videoHost, int configuredFps) {
     if (!root) return;
     const auto& video = CurrentVideoPreset();
     const wchar_t* audioLabel =
-        g_settings.audioMode == AudioMode::WasapiExclusive
+        g_app.settings.audioMode == AudioMode::WasapiExclusive
             ? L"WASAPI Exclusive" : L"WASAPI Shared";
     const wchar_t* presentationLabel =
-        g_settings.presentationMode == PresentationMode::VSync
+        g_app.settings.presentationMode == PresentationMode::VSync
             ? L"VSync" : L"Immediate";
     const auto configuredFormat = static_cast<VideoPixelFormat>(
-        g_activePixelFormat.load(std::memory_order_acquire));
+        g_app.activePixelFormat.load(std::memory_order_acquire));
     wchar_t title[512]{};
     const int requestedFps = RequestedVideoFrameRate();
     if (configuredFps == requestedFps) {
         swprintf_s(
             title,
             L"Low Latency Capture Viewer - %s - %dx%d @ %dfps %s - %s - %s",
-            g_activeCaptureDeviceName.c_str(), video.width, video.height,
+            g_app.activeCaptureDeviceName.c_str(), video.width, video.height,
             configuredFps, PixelFormatName(configuredFormat), audioLabel,
             presentationLabel);
     } else {
@@ -447,2750 +383,20 @@ static void UpdateConfiguredVideoTitle(HWND videoHost, int configuredFps) {
             title,
             L"Low Latency Capture Viewer - %s - %dx%d @ %dfps %s "
             L"(auto; requested %d) - %s - %s",
-            g_activeCaptureDeviceName.c_str(), video.width, video.height,
+            g_app.activeCaptureDeviceName.c_str(), video.width, video.height,
             configuredFps, PixelFormatName(configuredFormat),
             requestedFps, audioLabel, presentationLabel);
     }
     SetWindowTextW(root, title);
 }
 
-static bool UnifiedCaptureRenderLoop(HWND host) {
-    const auto& preset = CurrentVideoPreset();
-    g_captureFailureHr.store(S_OK, std::memory_order_release);
-    g_captureAudioAvailable.store(false, std::memory_order_release);
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(hr)) {
-        LogHr(L"CoInitializeEx(direct video)", hr);
-        g_captureFailureHr.store(hr, std::memory_order_release);
-        return false;
-    }
-
-    DWORD videoTaskIndex = 0;
-    HANDLE videoMmcss =
-        AvSetMmThreadCharacteristicsW(L"Playback", &videoTaskIndex);
-    if (videoMmcss) {
-        AvSetMmThreadPriority(videoMmcss, AVRT_PRIORITY_HIGH);
-    }
-
-    CaptureGraph captureGraph;
-    IGraphBuilder* graph = nullptr;
-    IMediaControl* control = nullptr;
-    IBaseFilter* capture = nullptr;
-    IBaseFilter* audioCapture = nullptr;
-    IPin* videoPin = nullptr;
-    IPin* audioPin = nullptr;
-    IBaseFilter* grabberFilter = nullptr;
-    ISampleGrabber* grabber = nullptr;
-    IBaseFilter* nullRenderer = nullptr;
-    IPin* grabberIn = nullptr;
-    IPin* grabberOut = nullptr;
-    IPin* nullIn = nullptr;
-    ISampleGrabberCB* callback = nullptr;
-    IBaseFilter* audioGrabberFilter = nullptr;
-    ISampleGrabber* audioGrabber = nullptr;
-    IBaseFilter* audioNullRenderer = nullptr;
-    IPin* audioGrabberIn = nullptr;
-    IPin* audioGrabberOut = nullptr;
-    IPin* audioNullIn = nullptr;
-    ISampleGrabberCB* audioCallback = nullptr;
-    AM_MEDIA_TYPE* activeVideoType = nullptr;
-    HANDLE frameEvent = nullptr;
-    bool initialized = false;
-    const wchar_t* initializationStage = L"create DirectShow graph";
-    D3D11Renderer renderer({g_settings, g_osdVisible, g_overlayGeneration,
-                            g_overlayRenderedFrames, g_volumeHudUntilMs,
-                            g_volumePercent, &IsEnglishUi,
-                            &BuildRuntimeOsdText});
-    CompressedDecoder compressedDecoder;
-
-    do {
-        initializationStage = L"create DirectShow graph";
-        hr = captureGraph.Create();
-        if (FAILED(hr)) break;
-        graph = captureGraph.graph();
-        control = captureGraph.control();
-
-        initializationStage = L"find selected video capture filter";
-        hr = FindCaptureFilter(g_settings.captureDeviceId, &capture,
-                               &g_activeCaptureDeviceName);
-        if (FAILED(hr)) break;
-        initializationStage = L"add selected video capture filter";
-        hr = graph->AddFilter(capture, L"Selected Capture Device");
-        if (FAILED(hr)) break;
-        initializationStage = L"find video output pin";
-        hr = FindOutputPinByMajorType(capture, MEDIATYPE_Video, &videoPin);
-        if (FAILED(hr)) break;
-
-        DWORD imageBytes = 0;
-        UINT32 stride = 0;
-        int configuredFps = 0;
-        VideoPixelFormat configuredFormat = VideoPixelFormat::Nv12;
-        initializationStage = L"negotiate video resolution/FPS/pixel format";
-        hr = ConfigureVideoPin(videoPin, preset.width, preset.height,
-                               RequestedVideoFrameRate(),
-                               g_settings.pixelFormat,
-                               imageBytes, stride, configuredFps,
-                               configuredFormat);
-        if (FAILED(hr)) {
-            LogHr(L"ConfigureVideoPin(exact format)", hr);
-            break;
-        }
-        initializationStage = L"read active video capture format";
-        hr = GetActiveVideoPinFormat(videoPin, &activeVideoType);
-        if (FAILED(hr) || !activeVideoType) break;
-        const bool compressedVideo = IsCompressedVideoFormat(configuredFormat);
-        const VideoPixelFormat rendererInputFormat = compressedVideo
-            ? VideoPixelFormat::Nv12 : configuredFormat;
-        g_activePixelFormat.store(static_cast<int>(configuredFormat),
-                                  std::memory_order_release);
-
-        g_videoConfiguredFps.store(configuredFps,
-                                   std::memory_order_release);
-        initializationStage = L"initialize D3D11 video renderer";
-        hr = renderer.initialize(host, preset.width, preset.height,
-                                 configuredFps, rendererInputFormat);
-        if (FAILED(hr)) {
-            LogHr(L"D3D11Renderer::initialize", hr);
-            break;
-        }
-        if (compressedVideo) {
-            initializationStage = L"initialize Media Foundation compressed decoder";
-            hr = compressedDecoder.initialize(configuredFormat, preset.width,
-                                              preset.height, configuredFps,
-                                              activeVideoType);
-            if (FAILED(hr)) {
-                LogHr(L"Media Foundation compressed decoder", hr);
-                break;
-            }
-        }
-        UpdateConfiguredVideoTitle(host, configuredFps);
-
-        frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!frameEvent) { hr = HRESULT_FROM_WIN32(GetLastError()); break; }
-        LatestVideoFrame latest(compressedVideo ? 0 : imageBytes, frameEvent,
-                                g_videoCapturedFrames, g_videoReplacedFrames);
-
-        initializationStage = L"build video sample path";
-        hr = CoCreateInstance(CLSID_SampleGrabber, nullptr,
-                              CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&grabberFilter));
-        if (FAILED(hr)) break;
-        hr = graph->AddFilter(grabberFilter, L"Latest Video Frame");
-        if (FAILED(hr)) break;
-        hr = grabberFilter->QueryInterface(
-            __uuidof(ISampleGrabber),
-            reinterpret_cast<void**>(&grabber));
-        if (FAILED(hr)) break;
-        AM_MEDIA_TYPE requested{};
-        requested.majortype = MEDIATYPE_Video;
-        requested.subtype = activeVideoType->subtype;
-        requested.formattype = GUID_NULL;
-        hr = grabber->SetMediaType(&requested);
-        if (FAILED(hr)) break;
-        grabber->SetOneShot(FALSE);
-        grabber->SetBufferSamples(FALSE);
-        callback = CreateVideoCaptureCallback(latest, &OsdTrackingActive);
-        hr = grabber->SetCallback(callback, 0);
-        if (FAILED(hr)) break;
-
-        hr = CoCreateInstance(CLSID_NullRenderer, nullptr,
-                              CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&nullRenderer));
-        if (FAILED(hr)) break;
-        hr = graph->AddFilter(nullRenderer, L"Video Null Renderer");
-        if (FAILED(hr)) break;
-        if (FAILED(hr = GetFirstPin(grabberFilter, PINDIR_INPUT,
-                                    &grabberIn))) break;
-        if (FAILED(hr = GetFirstPin(grabberFilter, PINDIR_OUTPUT,
-                                    &grabberOut))) break;
-        if (FAILED(hr = GetFirstPin(nullRenderer, PINDIR_INPUT,
-                                    &nullIn))) break;
-        if (FAILED(hr = graph->ConnectDirect(videoPin, grabberIn,
-                                             nullptr))) break;
-        if (FAILED(hr = graph->ConnectDirect(grabberOut, nullIn,
-                                             nullptr))) break;
-        // Prefer an audio pin on the selected video filter. Many USB UVC
-        // capture devices instead expose their capture audio as a separate
-        // DirectShow audio-input filter, which is added to this same graph.
-        IBaseFilter* audioSource = capture;
-        g_activeCaptureAudioDeviceName = g_activeCaptureDeviceName;
-        initializationStage = L"find audio output pin on video capture filter";
-        hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-        if (g_settings.captureAudioDeviceId.empty()) {
-            hr = FindOutputPinByName(capture, kAudioPinName, &audioPin);
-            if (FAILED(hr)) {
-                hr = FindOutputPinByMajorType(capture, MEDIATYPE_Audio, &audioPin);
-            }
-        }
-        if (FAILED(hr)) {
-            initializationStage = g_settings.captureAudioDeviceId.empty()
-                ? L"find matching separate capture audio filter"
-                : L"find selected separate capture audio filter";
-            hr = FindCaptureAudioFilter(g_settings.captureAudioDeviceId,
-                                        g_activeCaptureDeviceName,
-                                        &audioCapture,
-                                        &g_activeCaptureAudioDeviceName);
-            if (FAILED(hr)) break;
-            initializationStage = L"add separate capture audio filter";
-            hr = graph->AddFilter(audioCapture, L"Selected Capture Audio Device");
-            if (FAILED(hr)) break;
-            audioSource = audioCapture;
-            initializationStage = L"find audio output pin on separate capture filter";
-            hr = FindOutputPinByMajorType(audioSource, MEDIATYPE_Audio, &audioPin);
-        }
-        if (FAILED(hr)) break;
-        g_captureAudioAvailable.store(true, std::memory_order_release);
-        SuggestCaptureBuffer(audioPin);
-
-        initializationStage = L"build PCM audio sample path";
-        hr = CoCreateInstance(CLSID_SampleGrabber, nullptr,
-                              CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&audioGrabberFilter));
-        if (FAILED(hr)) break;
-        hr = graph->AddFilter(audioGrabberFilter, L"PCM Latest Audio");
-        if (FAILED(hr)) break;
-        hr = audioGrabberFilter->QueryInterface(
-            __uuidof(ISampleGrabber),
-            reinterpret_cast<void**>(&audioGrabber));
-        if (FAILED(hr)) break;
-
-        WAVEFORMATEX audioFormat = PcmOutputFormat();
-        AM_MEDIA_TYPE requestedAudio{};
-        requestedAudio.majortype = MEDIATYPE_Audio;
-        requestedAudio.subtype = MEDIASUBTYPE_PCM;
-        requestedAudio.bFixedSizeSamples = TRUE;
-        requestedAudio.bTemporalCompression = FALSE;
-        requestedAudio.lSampleSize = audioFormat.nBlockAlign;
-        requestedAudio.formattype = FORMAT_WaveFormatEx;
-        requestedAudio.cbFormat = sizeof(audioFormat);
-        requestedAudio.pbFormat =
-            reinterpret_cast<BYTE*>(&audioFormat);
-        hr = audioGrabber->SetMediaType(&requestedAudio);
-        if (FAILED(hr)) break;
-        audioGrabber->SetOneShot(FALSE);
-        audioGrabber->SetBufferSamples(FALSE);
-        audioCallback = CreateAudioCaptureCallback(
-            g_ring,
-            {g_audioCapturePacketFrames, g_audioCaptureIntervalUs,
-             g_audioCaptureIntervalTotalUs, g_audioCaptureCallbacks,
-             g_audioCaptureFrames, g_audioMonitorStartMs,
-             g_audioLastCaptureCallbackMs},
-            g_audioTrackingStartMs);
-        hr = audioGrabber->SetCallback(audioCallback, 0);
-        if (FAILED(hr)) break;
-
-        hr = CoCreateInstance(CLSID_NullRenderer, nullptr,
-                              CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&audioNullRenderer));
-        if (FAILED(hr)) break;
-        hr = graph->AddFilter(audioNullRenderer, L"Audio Null Renderer");
-        if (FAILED(hr)) break;
-        if (FAILED(hr = GetFirstPin(audioGrabberFilter, PINDIR_INPUT,
-                                    &audioGrabberIn))) break;
-        if (FAILED(hr = GetFirstPin(audioGrabberFilter, PINDIR_OUTPUT,
-                                    &audioGrabberOut))) break;
-        if (FAILED(hr = GetFirstPin(audioNullRenderer, PINDIR_INPUT,
-                                    &audioNullIn))) break;
-        if (FAILED(hr = graph->Connect(audioPin, audioGrabberIn))) break;
-        ReportConnectedAudioAllocator(audioGrabberIn,
-                                      g_audioCaptureAllocatorFrames,
-                                      g_audioCaptureAllocatorBuffers);
-        if (FAILED(hr = graph->Connect(audioGrabberOut, audioNullIn))) break;
-
-        initializationStage = L"connect and start capture graph";
-        hr = control->Run();
-        if (FAILED(hr)) break;
-        initialized = true;
-        g_videoStride.store(stride, std::memory_order_release);
-        const bool tearingActive = renderer.allowTearing() &&
-            g_settings.presentationMode == PresentationMode::AllowTearing;
-        g_videoTearing.store(tearingActive, std::memory_order_release);
-        fwprintf(stderr,
-                 L"[capture] graph running: video %s · audio %s · %s %dx%d @ %d + "
-                 L"PCM 48k stereo, stride %u, frame bytes %lu, present %s\n",
-                 g_activeCaptureDeviceName.c_str(),
-                 g_activeCaptureAudioDeviceName.c_str(),
-                 PixelFormatName(configuredFormat), preset.width,
-                 preset.height, configuredFps, stride, imageBytes,
-                 g_settings.presentationMode == PresentationMode::VSync
-                     ? L"VSync" : tearingActive ? L"Tearing" : L"Immediate");
-        fwprintf(stderr,
-                 L"[video] upload ring: %u %s GPU surfaces; update: %s\n",
-                 D3D11Renderer::kUploadSurfaceCount,
-                 PixelFormatName(rendererInputFormat),
-                 renderer.discardUpdateAvailable()
-                     ? L"D3D11.1 discard" : L"D3D11 fallback");
-        if (compressedVideo) {
-            fwprintf(stderr,
-                     L"[video] experimental compressed path: %s capture -> "
-                     L"Media Foundation NV12 decode -> D3D11; latest frame only.\n",
-                     PixelFormatName(configuredFormat));
-        }
-
-        auto recoverRenderer = [&](const wchar_t* failedStage,
-                                   HRESULT failure) {
-            LogHr(failedStage, failure);
-            const HRESULT removedReason = renderer.deviceRemovedReason();
-            if (FAILED(removedReason)) {
-                LogHr(L"ID3D11Device::GetDeviceRemovedReason",
-                      removedReason);
-            }
-            g_directVideoActive.store(false, std::memory_order_release);
-
-            constexpr DWORD retryDelaysMs[] = {0, 100, 250};
-            for (size_t attempt = 0;
-                 attempt < ARRAYSIZE(retryDelaysMs) && g_running.load();
-                 ++attempt) {
-                if (retryDelaysMs[attempt]) Sleep(retryDelaysMs[attempt]);
-                const HRESULT recoveryHr = renderer.initialize(
-                    host, preset.width, preset.height, configuredFps,
-                    rendererInputFormat);
-                if (SUCCEEDED(recoveryHr)) {
-                    const bool recoveredTearing = renderer.allowTearing() &&
-                        g_settings.presentationMode ==
-                            PresentationMode::AllowTearing;
-                    g_videoTearing.store(recoveredTearing,
-                                         std::memory_order_release);
-                    g_overlayGeneration.fetch_add(
-                        1, std::memory_order_relaxed);
-                    fwprintf(stderr,
-                             L"[video] D3D11 renderer recovered on attempt "
-                             L"%zu; capture graph and WASAPI remained active.\n",
-                             attempt + 1);
-                    return true;
-                }
-                LogHr(L"D3D11 renderer recovery", recoveryHr);
-                hr = recoveryHr;
-            }
-            return false;
-        };
-
-        int64_t arrivalUs = 0;
-        bool presentedAnyFrame = false;
-        const auto firstFrameDeadline =
-            std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        while (g_running.load()) {
-            if (WaitForSingleObject(frameEvent, 100) != WAIT_OBJECT_0) {
-                if (!presentedAnyFrame &&
-                    std::chrono::steady_clock::now() >= firstFrameDeadline) {
-                    fwprintf(stderr,
-                             L"[video] direct path received no %s frame "
-                             L"within 3 seconds.\n",
-                             PixelFormatName(configuredFormat));
-                    hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-                    initialized = false;
-                    break;
-                }
-                continue;
-            }
-            IMediaSample* videoSample = latest.Take(arrivalUs);
-            if (!videoSample) continue;
-            BYTE* sampleData = nullptr;
-            IMFMediaBuffer* decodedBuffer = nullptr;
-            if (compressedVideo) {
-                hr = compressedDecoder.decode(videoSample, &decodedBuffer);
-                if (SUCCEEDED(hr) && decodedBuffer) {
-                    DWORD maximum = 0;
-                    DWORD current = 0;
-                    hr = decodedBuffer->Lock(&sampleData, &maximum, &current);
-                    if (SUCCEEDED(hr) && sampleData && current != 0 &&
-                        compressedDecoder.stride() > 0) {
-                        renderer.upload(sampleData,
-                                        static_cast<UINT32>(
-                                            compressedDecoder.stride()));
-                    } else if (SUCCEEDED(hr)) {
-                        hr = E_FAIL;
-                    }
-                    if (sampleData) decodedBuffer->Unlock();
-                }
-            } else {
-                hr = videoSample->GetPointer(&sampleData);
-                if (SUCCEEDED(hr) && sampleData) {
-                    renderer.upload(sampleData, stride);
-                }
-            }
-            videoSample->Release();
-            const bool hasDecodedFrame = decodedBuffer != nullptr;
-            SafeRelease(decodedBuffer);
-            if (FAILED(hr)) {
-                LogHr(compressedVideo ? L"Media Foundation video decode/transfer"
-                                      : L"D3D11 video transfer", hr);
-                initialized = false;
-                break;
-            }
-            // A compressed decoder can retain an access unit while waiting for
-            // a complete picture. There is nothing to present until it emits
-            // an NV12 frame; the next capture callback still replaces stale
-            // compressed input rather than extending an application queue.
-            if (compressedVideo && !hasDecodedFrame) continue;
-            hr = renderer.presentUploaded();
-            if (hr == DXGI_STATUS_OCCLUDED) {
-                continue;
-            }
-            if (FAILED(hr)) {
-                if (recoverRenderer(L"D3D11 direct Present", hr)) {
-                    hr = S_OK;
-                    continue;
-                }
-                initialized = false;
-                break;
-            }
-            const int64_t presentedUs =
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count();
-            if (OsdTrackingActive()) {
-                g_videoAppLatencyUs.store(presentedUs - arrivalUs,
-                                          std::memory_order_release);
-                g_videoPresentedFrames.fetch_add(1,
-                                                 std::memory_order_relaxed);
-            }
-            g_directVideoActive.store(true, std::memory_order_release);
-            presentedAnyFrame = true;
-        }
-        control->Stop();
-    } while (false);
-
-    if (!initialized) {
-        const HRESULT failure = FAILED(hr) ? hr : E_FAIL;
-        g_captureFailureHr.store(failure, std::memory_order_release);
-        fwprintf(stderr, L"[capture] initialization stage: %s\n",
-                 initializationStage);
-        LogHr(L"Single capture graph initialization", failure);
-        LogFilterPins(capture, L"video capture filter");
-        if (audioCapture && audioCapture != capture) {
-            LogFilterPins(audioCapture, L"separate capture audio filter");
-        }
-    }
-    if (audioGrabber) audioGrabber->SetCallback(nullptr, 0);
-    if (audioCallback) audioCallback->Release();
-    if (grabber) grabber->SetCallback(nullptr, 0);
-    if (callback) callback->Release();
-    if (frameEvent) CloseHandle(frameEvent);
-    SafeRelease(nullIn);
-    SafeRelease(audioNullIn);
-    SafeRelease(audioGrabberOut);
-    SafeRelease(audioGrabberIn);
-    SafeRelease(audioNullRenderer);
-    SafeRelease(audioGrabber);
-    SafeRelease(audioGrabberFilter);
-    SafeRelease(grabberOut);
-    SafeRelease(grabberIn);
-    SafeRelease(nullRenderer);
-    SafeRelease(grabber);
-    SafeRelease(grabberFilter);
-    DeleteMediaType(activeVideoType);
-    SafeRelease(videoPin);
-    SafeRelease(audioPin);
-    SafeRelease(audioCapture);
-    SafeRelease(capture);
-    renderer.reset();
-    compressedDecoder.reset();
-    captureGraph.Reset();
-    if (videoMmcss) AvRevertMmThreadCharacteristics(videoMmcss);
-    CoUninitialize();
-    return initialized;
-}
-
 // -----------------------------------------------------------------------------
 // Startup settings dialog
 // -----------------------------------------------------------------------------
 
-constexpr int IDC_SETTINGS_AUDIO = 2001;
-constexpr int IDC_SETTINGS_VIDEO = 2002;
-constexpr int IDC_SETTINGS_PIXEL = 2003;
-constexpr int IDC_SETTINGS_START = 2004;
-constexpr int IDC_SETTINGS_CANCEL = 2005;
-constexpr int IDC_SETTINGS_BUFFER = 2006;
-constexpr int IDC_SETTINGS_BORDERLESS = 2007;
-constexpr int IDC_SETTINGS_AUDIO_STATUS = 2008;
-constexpr int IDC_SETTINGS_PRESENTATION = 2009;
-constexpr int IDC_SETTINGS_VOLUME_HUD = 2010;
-constexpr int IDC_SETTINGS_DRIFT = 2011;
-constexpr int IDC_SETTINGS_WINDOW_SNAP = 2012;
-constexpr int IDC_SETTINGS_RELATIVE_SIZE = 2013;
-constexpr int IDC_SETTINGS_DRIFT_HELP = 2014;
-constexpr int IDC_SETTINGS_PCM_QUEUE = 2015;
-constexpr int IDC_SETTINGS_AUDIO_OUTPUT = 2016;
-constexpr int IDC_SETTINGS_CAPTURE_DEVICE = 2017;
-constexpr int IDC_SETTINGS_PIXEL_FORMAT = 2018;
-constexpr int IDC_SETTINGS_SAVE_LOG = 2019;
-constexpr int IDC_SETTINGS_FRAME_RATE = 2020;
-constexpr int IDC_SETTINGS_MUTE_BACKGROUND = 2021;
-constexpr int IDC_SETTINGS_PRESENTATION_HELP = 2022;
-constexpr int IDC_SETTINGS_PCM_QUEUE_HELP = 2023;
-constexpr int IDC_SETTINGS_LANGUAGE = 2024;
-constexpr int IDC_SETTINGS_SHOW_CONSOLE = 2025;
-constexpr int IDC_SETTINGS_CAPTURE_AUDIO_DEVICE = 2026;
-constexpr int IDC_SETTINGS_SCALING = 2027;
-constexpr int IDC_SETTINGS_SKIP_STARTUP = 2028;
-constexpr int IDC_SETTINGS_VOLUME_BOOST = 2029;
-constexpr int IDC_SETTINGS_VOLUME_BOOST_HELP = 2030;
-constexpr int IDC_SETTINGS_ADVANCED_TOGGLE = 2031;
-constexpr UINT WM_AUDIOCLIENT3_PROBE_COMPLETE = WM_APP + 73;
-constexpr UINT WM_SETTINGS_TOOLTIP_SHOW = WM_APP + 74;
-constexpr UINT WM_SETTINGS_TOOLTIP_HIDE = WM_APP + 75;
-constexpr UINT WM_CAPTURE_AUDIO_PROBE_COMPLETE = WM_APP + 76;
-
-static int SettingsPixels(int dips, UINT dpi) {
-    return MulDiv(dips, dpi ? dpi : USER_DEFAULT_SCREEN_DPI,
-                  USER_DEFAULT_SCREEN_DPI);
-}
-
-static constexpr int kSettingsClientWidthDip = 950;
-static constexpr int kSettingsBasicClientHeightDip = 510;
-static constexpr int kSettingsAdvancedClientHeightDip = 640;
-
-static int SettingsClientHeightDip(const SettingsDialogState* state) {
-    return state && state->showAdvanced
-        ? kSettingsAdvancedClientHeightDip : kSettingsBasicClientHeightDip;
-}
-
-static SIZE SettingsDialogOuterSize(HWND hwnd, UINT dpi,
-                                    const SettingsDialogState* state) {
-    RECT rect{0, 0, SettingsPixels(kSettingsClientWidthDip, dpi),
-              SettingsPixels(SettingsClientHeightDip(state), dpi)};
-    const DWORD style =
-        static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-    const DWORD exStyle =
-        static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-    if (!AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi)) {
-        AdjustWindowRectEx(&rect, style, FALSE, exStyle);
-    }
-    return SIZE{rect.right - rect.left, rect.bottom - rect.top};
-}
-
-static void PlaceSettingsControl(HWND control, int x, int y, int width,
-                                 int height, UINT dpi) {
-    if (!control) return;
-    SetWindowPos(control, nullptr, SettingsPixels(x, dpi),
-                 SettingsPixels(y, dpi), SettingsPixels(width, dpi),
-                 SettingsPixels(height, dpi),
-                 SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
-static BOOL CALLBACK SetSettingsChildFont(HWND child, LPARAM fontValue) {
-    SendMessageW(child, WM_SETFONT, static_cast<WPARAM>(fontValue), FALSE);
-    return TRUE;
-}
-
-static void ApplySettingsFont(SettingsDialogState* state, HWND hwnd,
-                              UINT dpi) {
-    if (!state || !hwnd) return;
-    HFONT font = CreateFontW(
-        -MulDiv(9, dpi ? dpi : USER_DEFAULT_SCREEN_DPI, 72),
-        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    if (!font) return;
-    state->uiFonts.push_back(font);
-    EnumChildWindows(hwnd, SetSettingsChildFont,
-                     reinterpret_cast<LPARAM>(font));
-}
-
-static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
-    if (!state) return;
-    if (!state->showAdvanced) {
-        const bool pixelPerfect = state->pixelCheck &&
-            SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        const bool relativeSize = state->relativeSizeCheck &&
-            SendMessageW(state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        const int relativeY = pixelPerfect ? 346 : 382;
-        const bool showRelativeWarning = pixelPerfect && relativeSize;
-        const int borderlessY = showRelativeWarning
-            ? relativeY + 64 : relativeY + 34;
-
-        PlaceSettingsControl(state->audioLabel, 24, 24, 160, 24, dpi);
-        PlaceSettingsControl(state->audioCombo, 195, 20, 280, 120, dpi);
-        PlaceSettingsControl(state->audioOutputLabel, 24, 68, 160, 24, dpi);
-        PlaceSettingsControl(state->audioOutputCombo, 195, 64, 280, 220, dpi);
-        // Keep background mute beside the audio choices. Starting immediately
-        // on the next launch is an application-behavior preference, so it
-        // stays in the lower settings section with its explanatory text.
-        PlaceSettingsControl(state->muteBackgroundCheck, 24, 112, 451, 28, dpi);
-        // Leave a deliberate gap before application behavior preferences so
-        // language and quick start read as a separate category from audio.
-        PlaceSettingsControl(state->languageLabel, 24, 180, 160, 24, dpi);
-        PlaceSettingsControl(state->languageCombo, 195, 176, 280, 120, dpi);
-        PlaceSettingsControl(state->skipStartupCheck, 24, 224, 451, 28, dpi);
-        PlaceSettingsControl(state->skipStartupHint, 44, 252, 431, 42, dpi);
-        PlaceSettingsControl(state->advancedToggle, 24, 316, 190, 28, dpi);
-        PlaceSettingsControl(state->versionWatermark, 24, 466, 260, 20, dpi);
-
-        PlaceSettingsControl(state->presentationLabel, 505, 24, 95, 24, dpi);
-        PlaceSettingsControl(state->presentationHelp, 604, 20, 24, 24, dpi);
-        PlaceSettingsControl(state->presentationCombo, 630, 20, 295, 120, dpi);
-        PlaceSettingsControl(state->captureDeviceLabel, 505, 68, 120, 24, dpi);
-        PlaceSettingsControl(state->captureDeviceCombo, 630, 64, 295, 220, dpi);
-        PlaceSettingsControl(state->captureAudioDeviceLabel, 505, 112, 120, 24, dpi);
-        PlaceSettingsControl(state->captureAudioDeviceCombo, 630, 108, 295, 220, dpi);
-        PlaceSettingsControl(state->captureAudioStatus, 630, 112, 295, 24, dpi);
-        PlaceSettingsControl(state->videoLabel, 505, 156, 120, 24, dpi);
-        PlaceSettingsControl(state->videoCombo, 630, 152, 295, 120, dpi);
-        PlaceSettingsControl(state->pixelFormatLabel, 505, 200, 120, 24, dpi);
-        PlaceSettingsControl(state->pixelFormatCombo, 630, 196, 295, 160, dpi);
-        PlaceSettingsControl(state->frameRateLabel, 505, 244, 120, 24, dpi);
-        PlaceSettingsControl(state->frameRateCombo, 630, 240, 295, 200, dpi);
-        PlaceSettingsControl(state->videoCapabilityStatus, 505, 278, 420, 24, dpi);
-        PlaceSettingsControl(state->pixelCheck, 505, 312, 420, 28, dpi);
-        PlaceSettingsControl(state->scalingLabel, 505, 346, 120, 24, dpi);
-        PlaceSettingsControl(state->scalingCombo, 630, 342, 295, 120, dpi);
-        PlaceSettingsControl(state->relativeSizeCheck, 505, relativeY, 420, 28, dpi);
-        PlaceSettingsControl(state->relativeSizeWarning, 525, relativeY + 28,
-                             400, 28, dpi);
-        PlaceSettingsControl(state->borderlessCheck, 505, borderlessY, 420, 28, dpi);
-        PlaceSettingsControl(state->startButton, 745, 454, 80, 30, dpi);
-        PlaceSettingsControl(state->cancelButton, 835, 454, 80, 30, dpi);
-        return;
-    }
-
-    PlaceSettingsControl(state->audioLabel, 24, 24, 160, 24, dpi);
-    PlaceSettingsControl(state->audioCombo, 195, 20, 280, 120, dpi);
-    PlaceSettingsControl(state->audioOutputLabel, 24, 68, 160, 24, dpi);
-    PlaceSettingsControl(state->audioOutputCombo, 195, 64, 280, 220, dpi);
-    PlaceSettingsControl(state->bufferLabel, 24, 112, 160, 24, dpi);
-    PlaceSettingsControl(state->bufferCombo, 195, 108, 280, 180, dpi);
-    PlaceSettingsControl(state->audioStatus, 24, 148, 451, 28, dpi);
-    PlaceSettingsControl(state->volumeHudLabel, 24, 190, 160, 24, dpi);
-    PlaceSettingsControl(state->volumeHudCombo, 195, 186, 280, 160, dpi);
-    PlaceSettingsControl(state->volumeBoostCheck, 24, 230, 400, 28, dpi);
-    PlaceSettingsControl(state->volumeBoostHelp, 438, 226, 24, 24, dpi);
-    PlaceSettingsControl(state->muteBackgroundCheck, 24, 274, 451, 28, dpi);
-    PlaceSettingsControl(state->driftLabel, 24, 318, 140, 24, dpi);
-    PlaceSettingsControl(state->driftHelp, 168, 314, 24, 24, dpi);
-    PlaceSettingsControl(state->driftCombo, 195, 314, 280, 120, dpi);
-    PlaceSettingsControl(state->pcmQueueLabel, 24, 362, 160, 24, dpi);
-    PlaceSettingsControl(state->pcmQueueHelp, 168, 358, 24, 24, dpi);
-    PlaceSettingsControl(state->pcmQueueCombo, 195, 358, 280, 140, dpi);
-    // Keep application behavior visually separate from the audio controls.
-    PlaceSettingsControl(state->languageLabel, 24, 412, 160, 24, dpi);
-    PlaceSettingsControl(state->languageCombo, 195, 408, 280, 120, dpi);
-    PlaceSettingsControl(state->skipStartupCheck, 24, 456, 451, 28, dpi);
-    PlaceSettingsControl(state->skipStartupHint, 44, 484, 431, 42, dpi);
-    PlaceSettingsControl(state->advancedToggle, 24, 540, 190, 28, dpi);
-    PlaceSettingsControl(state->versionWatermark, 24, 596, 260, 20, dpi);
-
-    const bool pixelPerfect = state->pixelCheck &&
-        SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool relativeSize = state->relativeSizeCheck &&
-        SendMessageW(state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool showRelativeWarning = pixelPerfect && relativeSize;
-    const int borderlessY = showRelativeWarning ? 448 : 412;
-    const int snapY = borderlessY + 34;
-
-    PlaceSettingsControl(state->presentationLabel, 505, 24, 95, 24, dpi);
-    PlaceSettingsControl(state->presentationHelp, 604, 20, 24, 24, dpi);
-    PlaceSettingsControl(state->presentationCombo, 630, 20, 295, 120, dpi);
-    PlaceSettingsControl(state->captureDeviceLabel, 505, 68, 120, 24, dpi);
-    PlaceSettingsControl(state->captureDeviceCombo, 630, 64, 295, 220, dpi);
-    PlaceSettingsControl(state->captureAudioDeviceLabel, 505, 112, 120, 24, dpi);
-    PlaceSettingsControl(state->captureAudioDeviceCombo, 630, 108, 295, 220, dpi);
-    PlaceSettingsControl(state->captureAudioStatus, 630, 112, 295, 24, dpi);
-    PlaceSettingsControl(state->videoLabel, 505, 156, 120, 24, dpi);
-    PlaceSettingsControl(state->videoCombo, 630, 152, 295, 120, dpi);
-    PlaceSettingsControl(state->pixelFormatLabel, 505, 200, 120, 24, dpi);
-    PlaceSettingsControl(state->pixelFormatCombo, 630, 196, 295, 160, dpi);
-    PlaceSettingsControl(state->frameRateLabel, 505, 244, 120, 24, dpi);
-    PlaceSettingsControl(state->frameRateCombo, 630, 240, 295, 200, dpi);
-    PlaceSettingsControl(state->videoCapabilityStatus, 505, 278, 420, 24, dpi);
-    // Match the compact layout: choose pixel-perfect first, then its
-    // applicable scaling method immediately underneath.
-    PlaceSettingsControl(state->pixelCheck, 505, 310, 420, 28, dpi);
-    PlaceSettingsControl(state->scalingLabel, 505, 344, 120, 24, dpi);
-    PlaceSettingsControl(state->scalingCombo, 630, 340, 295, 120, dpi);
-    PlaceSettingsControl(state->relativeSizeCheck, 505, 378, 420, 28, dpi);
-    PlaceSettingsControl(state->relativeSizeWarning, 525, 406, 400, 36, dpi);
-    // Window behavior stays together; diagnostics are a separate group below.
-    PlaceSettingsControl(state->borderlessCheck, 505, borderlessY, 420, 28, dpi);
-    PlaceSettingsControl(state->windowSnapCheck, 505, snapY, 420, 28, dpi);
-    PlaceSettingsControl(state->saveLogCheck, 505, 524, 420, 28, dpi);
-    PlaceSettingsControl(state->showConsoleCheck, 505, 558, 420, 28, dpi);
-    PlaceSettingsControl(state->startButton, 745, 590, 80, 30, dpi);
-    PlaceSettingsControl(state->cancelButton, 835, 590, 80, 30, dpi);
-}
-
-static void SetSettingsControlVisible(HWND control, bool visible) {
-    if (!control) return;
-    ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
-    EnableWindow(control, visible ? TRUE : FALSE);
-}
-
-static void UpdateScalingControlVisibility(SettingsDialogState* state) {
-    if (!state) return;
-    const bool pixelPerfect = state->pixelCheck &&
-        SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool visible = state->showAdvanced || !pixelPerfect;
-    SetSettingsControlVisible(state->scalingLabel, visible);
-    SetSettingsControlVisible(state->scalingCombo, visible);
-}
-
-static void UpdateWindowBehaviorVisibility(SettingsDialogState* state) {
-    if (!state) return;
-    const bool pixelPerfect = state->pixelCheck &&
-        SendMessageW(state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const bool relativeSize = state->relativeSizeCheck &&
-        SendMessageW(state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-
-    // These are everyday window-behavior preferences, not advanced tuning.
-    // Only show the caveat when the currently selected combination needs it.
-    SetSettingsControlVisible(state->relativeSizeCheck, true);
-    SetSettingsControlVisible(state->borderlessCheck, true);
-    SetSettingsControlVisible(state->relativeSizeWarning,
-                              pixelPerfect && relativeSize);
-}
-
-static void UpdateAdvancedControlVisibility(SettingsDialogState* state) {
-    if (!state) return;
-    const bool visible = state->showAdvanced;
-    for (HWND control : {
-             state->bufferLabel, state->bufferCombo, state->audioStatus,
-             state->volumeHudLabel, state->volumeHudCombo,
-             state->volumeBoostCheck, state->volumeBoostHelp,
-             state->driftLabel, state->driftHelp, state->driftCombo,
-             state->pcmQueueLabel, state->pcmQueueHelp, state->pcmQueueCombo,
-             state->windowSnapCheck, state->saveLogCheck,
-             state->showConsoleCheck}) {
-        SetSettingsControlVisible(control, visible);
-    }
-    UpdateScalingControlVisibility(state);
-    UpdateWindowBehaviorVisibility(state);
-    SetWindowTextW(state->advancedToggle,
-                   UI_TEXT(visible ? L"⌄ 고급 설정 숨기기"
-                                   : L"▸ 고급 설정"));
-}
-
-static void TrackSettingsTooltip(HWND target, HWND tooltip, bool active) {
-    if (!target || !tooltip) return;
-    TOOLINFOW tool{};
-    tool.cbSize = TTTOOLINFO_V1_SIZE;
-    tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
-    tool.hwnd = GetParent(target);
-    tool.uId = reinterpret_cast<UINT_PTR>(target);
-    SendMessageW(tooltip, TTM_TRACKACTIVATE, active ? TRUE : FALSE,
-                 reinterpret_cast<LPARAM>(&tool));
-}
-
-static void AddSettingsTooltip(SettingsDialogState* state, HWND owner,
-                               HWND target, const wchar_t* text) {
-    if (!state || !owner || !target || !text) return;
-    if (!state->tooltipWindow) {
-        state->tooltipWindow = CreateWindowExW(
-            WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
-            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-            owner, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (!state->tooltipWindow) return;
-        SetWindowPos(state->tooltipWindow, HWND_TOPMOST, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        SendMessageW(state->tooltipWindow, TTM_SETMAXTIPWIDTH, 0, 430);
-        SendMessageW(state->tooltipWindow, TTM_SETDELAYTIME,
-                     TTDT_INITIAL, 250);
-    }
-    TOOLINFOW tool{};
-    // The application intentionally has no Common Controls v6 manifest.  The
-    // built-in v5 tooltip rejects the newer structure size on some Windows
-    // installations, so register the compatible v1 fields explicitly.
-    tool.cbSize = TTTOOLINFO_V1_SIZE;
-    tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
-    tool.hwnd = owner;
-    tool.uId = reinterpret_cast<UINT_PTR>(target);
-    tool.lpszText = const_cast<LPWSTR>(text);
-    SendMessageW(state->tooltipWindow, TTM_ADDTOOLW, 0,
-                 reinterpret_cast<LPARAM>(&tool));
-}
-
-static bool IsSettingsHelpControl(const SettingsDialogState* state,
-                                  HWND target) {
-    return state && (target == state->driftHelp ||
-                     target == state->pcmQueueHelp ||
-                     target == state->presentationHelp ||
-                     target == state->volumeBoostHelp);
-}
-
-enum class SettingsHelpTopic {
-    Drift,
-    PcmQueue,
-    Presentation,
-    VolumeBoost,
-};
-
-static const wchar_t* SettingsHelpText(SettingsHelpTopic topic) {
-    if (IsEnglishUi()) {
-        switch (topic) {
-        case SettingsHelpTopic::Drift:
-            return L"Preventing audio tearing · deciding whether correction is needed\n\n"
-                   L"The capture and output device clocks can run at slightly different rates. "
-                   L"Automatic correction follows that difference with resampling to reduce "
-                   L"dropouts or crackling during long sessions. Check the Tab OSD for 10–30 minutes.\n\n"
-                   L"'Stable · correction unnecessary' or 'Rare errors · Off can be kept' means "
-                   L"you can leave it Off when the audio is clean. If 'Repeated imbalance · "
-                   L"correction recommended' continues, enable automatic resampling. Do not judge "
-                   L"from errors immediately after startup.\n\n"
-                   L"The resampler and PCM safety buffer are independent. 'Resampler correction "
-                   L"limit approaching' indicates clock difference; 'Possible PCM buffer shortage' "
-                   L"indicates a momentary lack of queued audio; 'Capture packet delay detected' "
-                   L"indicates a late input callback. If the resampler is healthy but underruns "
-                   L"continue, raise the PCM buffer target first.\n\n"
-                   L"The imbalance ppm shown in the OSD is an estimate from accumulated underrun/"
-                   L"overrun frames, not a direct hardware-clock measurement. Automatic correction "
-                   L"adds a small amount of audio buffering and changes PCM samples.";
-        case SettingsHelpTopic::PcmQueue:
-            return L"PCM buffer target\n\n"
-                   L"The amount of captured audio kept inside the application before playback.\n"
-                   L"10 ms is minimum latency, 15 ms is the low-latency target, 20 ms is the stable "
-                   L"recommendation, and 30 ms prioritizes stability.\n\n"
-                   L"Higher values absorb more scheduling jitter but add the same amount of audio "
-                   L"latency. This is independent of the WASAPI output buffer and clock-drift correction.";
-        case SettingsHelpTopic::Presentation:
-            return L"Presentation mode\n\n"
-                   L"Immediate presents the newest frame without waiting for VSync. This minimizes "
-                   L"display latency but can show tearing.\n\n"
-                   L"VSync follows the monitor refresh and reduces tearing, but may wait for the next "
-                   L"refresh interval and can have different pacing on mixed-refresh monitors.";
-        case SettingsHelpTopic::VolumeBoost:
-            return L"Volume boost above 100%\n\n"
-                   L"Allows the mouse wheel to raise the app volume up to 200%. "
-                   L"100% is the original PCM level; values above it apply digital gain only inside this app.\n\n"
-                   L"No audio buffer or frame queue is added, so this option does not add audio latency. "
-                   L"At high source volumes, boosting can clip peaks and cause distortion. Keep it off unless "
-                   L"the capture audio is genuinely too quiet.";
-        }
-    }
-    switch (topic) {
-    case SettingsHelpTopic::Drift:
-        return L"소리 찢어짐 방지 · 보정 필요 확인\n\n"
-               L"캡처 장치와 출력 장치의 클록 차이를 자동 리샘플링으로 보정합니다. "
-               L"Tab OSD를 10~30분 확인하세요.\n\n"
-               L"'안정 · 보정 불필요' 또는 '드문 오류 · 끔 유지 가능'이면 소리에 문제가 "
-               L"없는 한 끔을 유지해도 됩니다. '반복 불균형 · 보정 권장'이 계속 보이면 "
-               L"자동 리샘플링을 권장합니다. 시작 직후 오류만으로 판단하지 마세요.\n\n"
-               L"리샘플러와 PCM 안전 대기량은 서로 독립입니다. '리샘플러 보정 한계 접근'은 "
-               L"클록 차이, 'PCM 버퍼 부족 가능'은 순간 버퍼 여유 부족, '캡처 패킷 지연 감지'는 "
-               L"입력 콜백 지연을 뜻합니다. 리샘플러가 정상인데 underrun이 나면 PCM 버퍼 "
-               L"목표를 먼저 높이세요.\n\n"
-               L"OSD의 불균형 ppm은 누적 underrun/overrun으로 계산한 참고값이며 실제 하드웨어 "
-               L"클록을 직접 측정한 값은 아닙니다. 자동 보정은 작은 오디오 대기량을 추가하고 "
-               L"PCM 샘플을 변경합니다.";
-    case SettingsHelpTopic::PcmQueue:
-        return L"PCM 버퍼 목표 안내\n\n"
-               L"캡처 오디오를 재생 전에 확보하는 프로그램 내부 대기량입니다.\n"
-               L"10ms는 최저 지연, 15ms는 저지연 목표, 20ms는 안정 권장, 30ms는 안정성 우선 "
-               L"설정입니다.\n\n"
-               L"값을 높이면 순간적인 입력 지연을 흡수할 여유가 커지지만, 그만큼 오디오 지연이 "
-               L"늘어납니다. WASAPI 출력 버퍼와 클록 드리프트 보정과는 독립적으로 조정됩니다.";
-    case SettingsHelpTopic::Presentation:
-        return L"화면 표시 방식 안내\n\n"
-               L"저지연: VSync 대기 없이 최신 프레임을 즉시 표시합니다. 표시 지연을 줄이는 대신 "
-               L"화면 경계가 맞지 않을 때 찢어짐이 보일 수 있습니다.\n\n"
-               L"VSync: 모니터 주기에 맞춰 표시해 찢어짐을 줄입니다. 대신 다음 표시 주기까지 "
-               L"기다릴 수 있어 지연이 늘어날 수 있고, 주사율이 다른 모니터에서는 프레임 페이싱이 "
-               L"달라질 수 있습니다.";
-    case SettingsHelpTopic::VolumeBoost:
-        return L"100% 이상 볼륨 증폭 안내\n\n"
-               L"마우스 휠로 앱 음량을 최대 200%까지 올릴 수 있게 합니다. 100%는 원본 PCM 크기이고, "
-               L"그 이상은 이 앱 안에서만 디지털 증폭을 적용합니다.\n\n"
-               L"추가 오디오 버퍼나 프레임 큐를 만들지 않으므로 오디오 지연은 늘지 않습니다. 다만 원본 "
-               L"소리가 이미 큰 경우에는 피크가 잘려 왜곡될 수 있으니, 실제로 음량이 부족할 때만 켜세요.";
-    }
-    return L"";
-}
-
-static bool SettingsUsesSharedMode(const SettingsDialogState* state) {
-    return state && SendMessageW(state->audioCombo, CB_GETCURSEL, 0, 0) == 0;
-}
-
-static void RememberCurrentBufferChoice(SettingsDialogState* state) {
-    if (!state || !state->bufferCombo) return;
-    const LRESULT index = SendMessageW(state->bufferCombo, CB_GETCURSEL, 0, 0);
-    if (index < 0) return;
-    const LRESULT value = SendMessageW(state->bufferCombo, CB_GETITEMDATA,
-                                       static_cast<WPARAM>(index), 0);
-    if (value == CB_ERR) return;
-    if (state->bufferItemsAreSharedFrames) {
-        state->selectedSharedPeriodFrames = static_cast<UINT32>(value);
-    } else {
-        state->selectedBufferMs = static_cast<int>(value);
-    }
-}
-
-static std::vector<UINT32> BuildSharedPeriodChoices(
-    const AudioClient3Support& support) {
-    std::vector<UINT32> choices;
-    auto add = [&](UINT32 requested) {
-        const UINT32 value = ClosestSupportedSharedPeriod(requested, support);
-        if (value) choices.push_back(value);
-    };
-
-    add(support.minimumFrames);
-    for (const int ms : kWasapiBufferOptionsMs) {
-        add(static_cast<UINT32>(ms * kSampleRate / 1000));
-    }
-    add(support.defaultFrames);
-    std::sort(choices.begin(), choices.end());
-    choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
-    return choices;
-}
-
-static void PopulateSettingsBufferCombo(SettingsDialogState* state) {
-    if (!state || !state->bufferCombo) return;
-    SendMessageW(state->bufferCombo, CB_RESETCONTENT, 0, 0);
-
-    const bool useSharedFrames = SettingsUsesSharedMode(state) &&
-                                 state->probeReady.load(std::memory_order_acquire) &&
-                                 state->probe.supported;
-    state->bufferItemsAreSharedFrames = useSharedFrames;
-
-    if (useSharedFrames) {
-        state->sharedPeriodChoices = BuildSharedPeriodChoices(state->probe);
-        UINT32 desired = state->selectedSharedPeriodFrames;
-        if (!desired) {
-            desired = static_cast<UINT32>(state->selectedBufferMs *
-                                          kSampleRate / 1000);
-        }
-        size_t selected = 0;
-        UINT32 smallestDifference = UINT32_MAX;
-        for (size_t i = 0; i < state->sharedPeriodChoices.size(); ++i) {
-            const UINT32 frames = state->sharedPeriodChoices[i];
-            wchar_t label[96]{};
-            const double ms = 1000.0 * frames / kSampleRate;
-            if (frames == state->probe.defaultFrames) {
-                swprintf_s(label, UI_TEXT(L"%.2f ms (권장)"), ms);
-            } else if (frames == state->probe.minimumFrames) {
-                swprintf_s(label, UI_TEXT(L"%.2f ms (최저)"), ms);
-            } else {
-                swprintf_s(label, L"%.2f ms", ms);
-            }
-            const LRESULT index = SendMessageW(
-                state->bufferCombo, CB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(label));
-            SendMessageW(state->bufferCombo, CB_SETITEMDATA,
-                         static_cast<WPARAM>(index), frames);
-            const UINT32 difference = frames > desired ? frames - desired
-                                                        : desired - frames;
-            if (difference < smallestDifference) {
-                smallestDifference = difference;
-                selected = i;
-            }
-        }
-        if (!state->sharedPeriodChoices.empty()) {
-            SendMessageW(state->bufferCombo, CB_SETCURSEL,
-                         static_cast<WPARAM>(selected), 0);
-            state->selectedSharedPeriodFrames =
-                state->sharedPeriodChoices[selected];
-        }
-        return;
-    }
-
-    size_t selected = 0;
-    for (size_t i = 0; i < ARRAYSIZE(kWasapiBufferOptionsMs); ++i) {
-        wchar_t label[64]{};
-        if (kWasapiBufferOptionsMs[i] == kRecommendedWasapiBufferMs) {
-            swprintf_s(label, UI_TEXT(L"%d ms (권장)"), kWasapiBufferOptionsMs[i]);
-        } else {
-            swprintf_s(label, L"%d ms", kWasapiBufferOptionsMs[i]);
-        }
-        const LRESULT index = SendMessageW(
-            state->bufferCombo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(label));
-        SendMessageW(state->bufferCombo, CB_SETITEMDATA,
-                     static_cast<WPARAM>(index), kWasapiBufferOptionsMs[i]);
-        if (kWasapiBufferOptionsMs[i] == state->selectedBufferMs) selected = i;
-    }
-    SendMessageW(state->bufferCombo, CB_SETCURSEL,
-                 static_cast<WPARAM>(selected), 0);
-}
-
-static void UpdateAudioClient3Status(SettingsDialogState* state) {
-    if (!state || !state->audioStatus) return;
-    if (!state->probeReady.load(std::memory_order_acquire)) {
-        SetWindowTextW(state->audioStatus, UI_TEXT(L"Shared 저지연 지원 확인 중…"));
-        return;
-    }
-
-    wchar_t status[200]{};
-    if (state->probe.supported) {
-        swprintf_s(status,
-                   UI_TEXT(L"IAudioClient3 지원됨 · Shared %.2f–%.2f ms · 검사 %.1f ms"),
-                   1000.0 * state->probe.minimumFrames / kSampleRate,
-                   1000.0 * state->probe.maximumFrames / kSampleRate,
-                   state->probe.probeMilliseconds);
-    } else {
-        swprintf_s(status,
-                   UI_TEXT(L"IAudioClient3 사용 불가 · 기본 Shared로 자동 전환 (0x%08X)"),
-                   static_cast<unsigned>(state->probe.result));
-    }
-    SetWindowTextW(state->audioStatus, status);
-}
-
-static std::wstring SelectedAudioEndpointId(
-    const SettingsDialogState* state) {
-    if (!state || !state->audioOutputCombo) return {};
-    const LRESULT index = SendMessageW(
-        state->audioOutputCombo, CB_GETCURSEL, 0, 0);
-    if (index <= 0 || static_cast<size_t>(index - 1) >=
-                          state->audioEndpoints.size()) return {};
-    return state->audioEndpoints[static_cast<size_t>(index - 1)].id;
-}
-
-static std::wstring SelectedCaptureDeviceId(
-    const SettingsDialogState* state) {
-    if (!state || !state->captureDeviceCombo) return {};
-    const LRESULT index = SendMessageW(
-        state->captureDeviceCombo, CB_GETCURSEL, 0, 0);
-    if (index <= 0 || static_cast<size_t>(index - 1) >=
-                          state->captureDevices.size()) return {};
-    return state->captureDevices[static_cast<size_t>(index - 1)].id;
-}
-
-static std::wstring SelectedCaptureAudioDeviceId(
-    const SettingsDialogState* state) {
-    if (!state || !state->captureAudioDeviceCombo) return {};
-    const LRESULT index = SendMessageW(
-        state->captureAudioDeviceCombo, CB_GETCURSEL, 0, 0);
-    if (index <= 0 || static_cast<size_t>(index - 1) >=
-                          state->captureAudioDevices.size()) return {};
-    return state->captureAudioDevices[static_cast<size_t>(index - 1)].id;
-}
-
-static void UpdateCaptureAudioSelectionUi(SettingsDialogState* state) {
-    if (!state || !state->captureAudioDeviceLabel ||
-        !state->captureAudioDeviceCombo || !state->captureAudioStatus) {
-        return;
-    }
-    const bool explicitSeparateDevice = !SelectedCaptureAudioDeviceId(state).empty();
-    const InternalCaptureAudioState probeState =
-        state->captureAudioProbeReady.load(std::memory_order_acquire)
-            ? state->captureAudioProbe.state
-            : InternalCaptureAudioState::Checking;
-
-    SetWindowTextW(state->captureAudioDeviceLabel,
-                   UI_TEXT(L"캡처 오디오 장치"));
-    if (explicitSeparateDevice ||
-        probeState == InternalCaptureAudioState::SeparateDeviceNeeded ||
-        probeState == InternalCaptureAudioState::Unknown) {
-        SetSettingsControlVisible(state->captureAudioDeviceCombo, true);
-        SetSettingsControlVisible(state->captureAudioStatus, false);
-        return;
-    }
-
-    SetSettingsControlVisible(state->captureAudioDeviceCombo, false);
-    SetSettingsControlVisible(state->captureAudioStatus, true);
-    if (probeState == InternalCaptureAudioState::Available) {
-        SetWindowTextW(state->captureAudioStatus,
-                       UI_TEXT(L"영상 장치 내부 오디오 감지됨 · 자동 사용"));
-    } else {
-        SetWindowTextW(state->captureAudioStatus,
-                       UI_TEXT(L"내부 오디오 확인 중…"));
-    }
-}
-
-static void StartCaptureAudioProbe(SettingsDialogState* state, HWND hwnd) {
-    if (!state || !hwnd) return;
-    if (state->captureAudioProbeThread.joinable()) {
-        state->captureAudioProbeThread.join();
-    }
-    state->captureAudioProbeReady.store(false, std::memory_order_release);
-    EnableWindow(state->captureDeviceCombo, FALSE);
-    UpdateCaptureAudioSelectionUi(state);
-    const std::wstring captureDeviceId = SelectedCaptureDeviceId(state);
-    state->captureAudioProbeThread = std::thread(
-        [state, hwnd, captureDeviceId]() {
-            const InternalCaptureAudioProbe probe =
-                ProbeInternalCaptureAudio(captureDeviceId);
-            state->captureAudioProbe = probe;
-            state->captureAudioProbeReady.store(true,
-                                                std::memory_order_release);
-            PostMessageW(hwnd, WM_CAPTURE_AUDIO_PROBE_COMPLETE, 0, 0);
-        });
-}
-
-static VideoPixelFormat SelectedPixelFormat(
-    const SettingsDialogState* state) {
-    if (!state || !state->pixelFormatCombo) return VideoPixelFormat::Auto;
-    const LRESULT index = SendMessageW(
-        state->pixelFormatCombo, CB_GETCURSEL, 0, 0);
-    if (index < 0) return VideoPixelFormat::Auto;
-    const LRESULT value = SendMessageW(
-        state->pixelFormatCombo, CB_GETITEMDATA,
-        static_cast<WPARAM>(index), 0);
-    return value == CB_ERR ? VideoPixelFormat::Auto
-                           : static_cast<VideoPixelFormat>(value);
-}
-
-static bool HasRawLowLatencyVideoFormat(
-    const std::vector<PixelFormatSupport>& formats) {
-    return std::any_of(formats.begin(), formats.end(),
-                       [](const PixelFormatSupport& support) {
-                           return support.format == VideoPixelFormat::Nv12 ||
-                                  support.format == VideoPixelFormat::Yuy2;
-                       });
-}
-
-static void UpdateVideoCapabilityStatus(SettingsDialogState* state) {
-    if (!state) return;
-
-    const bool supported = !state->pixelFormats.empty();
-    if (state->pixelFormatCombo) {
-        EnableWindow(state->pixelFormatCombo, supported ? TRUE : FALSE);
-    }
-    if (state->frameRateCombo) {
-        EnableWindow(state->frameRateCombo, supported ? TRUE : FALSE);
-    }
-    if (state->startButton) {
-        EnableWindow(state->startButton, supported ? TRUE : FALSE);
-    }
-    if (!state->videoCapabilityStatus) return;
-
-    std::wstring message;
-    if (!supported) {
-        message = UI_TEXT(L"지원 모드 없음: 다른 장치 또는 해상도를 선택하세요.");
-    } else {
-        message = UI_TEXT(L"자동 인식: ");
-        const bool rawAvailable = HasRawLowLatencyVideoFormat(
-            state->pixelFormats);
-        bool firstFormat = true;
-        for (const auto format : {VideoPixelFormat::Nv12,
-                                  VideoPixelFormat::Yuy2,
-                                  VideoPixelFormat::Mjpeg,
-                                  VideoPixelFormat::H264,
-                                  VideoPixelFormat::Mpeg4}) {
-            if (rawAvailable && IsCompressedVideoFormat(format)) continue;
-            std::vector<int> frameRates;
-            for (const auto& support : state->pixelFormats) {
-                if (support.format == format) {
-                    frameRates.push_back(support.selectedFps);
-                }
-            }
-            if (frameRates.empty()) continue;
-            std::sort(frameRates.begin(), frameRates.end(), std::greater<int>());
-            frameRates.erase(std::unique(frameRates.begin(), frameRates.end()),
-                             frameRates.end());
-            if (!firstFormat) message += L"  ·  ";
-            message += PixelFormatName(format);
-            message += L" ";
-            for (size_t i = 0; i < frameRates.size(); ++i) {
-                if (i != 0) message += L"/";
-                message += std::to_wstring(frameRates[i]);
-            }
-            message += L" fps";
-            firstFormat = false;
-        }
-    }
-    SetWindowTextW(state->videoCapabilityStatus, message.c_str());
-}
-
-static void PopulateFrameRateCombo(SettingsDialogState* state) {
-    if (!state || !state->frameRateCombo) return;
-    int desiredFrameRate = g_settings.videoFrameRate;
-    const LRESULT oldIndex = SendMessageW(
-        state->frameRateCombo, CB_GETCURSEL, 0, 0);
-    if (oldIndex >= 0) {
-        const LRESULT oldValue = SendMessageW(
-            state->frameRateCombo, CB_GETITEMDATA,
-            static_cast<WPARAM>(oldIndex), 0);
-        if (oldValue != CB_ERR) desiredFrameRate = static_cast<int>(oldValue);
-    }
-    SendMessageW(state->frameRateCombo, CB_RESETCONTENT, 0, 0);
-    if (state->pixelFormats.empty()) {
-        const LRESULT noModeIndex = SendMessageW(
-            state->frameRateCombo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(UI_TEXT(L"지원 프레임 없음")));
-        SendMessageW(state->frameRateCombo, CB_SETITEMDATA,
-                     static_cast<WPARAM>(noModeIndex), 0);
-        SendMessageW(state->frameRateCombo, CB_SETCURSEL,
-                     static_cast<WPARAM>(noModeIndex), 0);
-        return;
-    }
-    const LRESULT autoIndex = SendMessageW(
-        state->frameRateCombo, CB_ADDSTRING, 0,
-        reinterpret_cast<LPARAM>(UI_TEXT(L"자동 선택 (권장 프레임)")));
-    SendMessageW(state->frameRateCombo, CB_SETITEMDATA,
-                 static_cast<WPARAM>(autoIndex), 0);
-    LRESULT selectedIndex = autoIndex;
-    const VideoPixelFormat selectedFormat = SelectedPixelFormat(state);
-    std::vector<int> frameRates;
-    for (const auto& support : state->pixelFormats) {
-        if (selectedFormat != VideoPixelFormat::Auto &&
-            support.format != selectedFormat) continue;
-        frameRates.push_back(support.selectedFps);
-    }
-    std::sort(frameRates.begin(), frameRates.end(), std::greater<int>());
-    frameRates.erase(std::unique(frameRates.begin(), frameRates.end()),
-                     frameRates.end());
-    for (const int fps : frameRates) {
-        wchar_t label[64]{};
-        swprintf_s(label, L"%d fps", fps);
-        const LRESULT index = SendMessageW(
-            state->frameRateCombo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(label));
-        SendMessageW(state->frameRateCombo, CB_SETITEMDATA,
-                     static_cast<WPARAM>(index), fps);
-        if (fps == desiredFrameRate) selectedIndex = index;
-    }
-    SendMessageW(state->frameRateCombo, CB_SETCURSEL,
-                 static_cast<WPARAM>(selectedIndex), 0);
-}
-
-static void PopulatePixelFormatCombo(SettingsDialogState* state) {
-    if (!state || !state->pixelFormatCombo || !state->frameRateCombo ||
-        !state->videoCombo) return;
-    const LRESULT videoIndex = SendMessageW(
-        state->videoCombo, CB_GETCURSEL, 0, 0);
-    if (videoIndex < 0 || videoIndex >=
-                            static_cast<LRESULT>(ARRAYSIZE(kVideoPresets))) {
-        return;
-    }
-    const auto& preset = kVideoPresets[videoIndex];
-    VideoPixelFormat desiredFormat = g_settings.pixelFormat;
-    if (SendMessageW(state->pixelFormatCombo, CB_GETCOUNT, 0, 0) > 0) {
-        desiredFormat = SelectedPixelFormat(state);
-    }
-    state->pixelFormats = ProbePixelFormats(
-        SelectedCaptureDeviceId(state), preset.width, preset.height);
-    SendMessageW(state->pixelFormatCombo, CB_RESETCONTENT, 0, 0);
-    if (state->pixelFormats.empty()) {
-        const LRESULT noModeIndex = SendMessageW(
-            state->pixelFormatCombo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(UI_TEXT(L"지원 포맷 없음")));
-        SendMessageW(state->pixelFormatCombo, CB_SETITEMDATA,
-                     static_cast<WPARAM>(noModeIndex),
-                     static_cast<LPARAM>(VideoPixelFormat::Auto));
-        SendMessageW(state->pixelFormatCombo, CB_SETCURSEL,
-                     static_cast<WPARAM>(noModeIndex), 0);
-        PopulateFrameRateCombo(state);
-        UpdateVideoCapabilityStatus(state);
-        return;
-    }
-    LRESULT autoIndex = SendMessageW(
-        state->pixelFormatCombo, CB_ADDSTRING, 0,
-        reinterpret_cast<LPARAM>(UI_TEXT(L"자동 선택 (NV12 우선 · 권장)")));
-    SendMessageW(state->pixelFormatCombo, CB_SETITEMDATA,
-                 static_cast<WPARAM>(autoIndex),
-                 static_cast<LPARAM>(VideoPixelFormat::Auto));
-    LRESULT selectedIndex = autoIndex;
-    const bool rawAvailable = HasRawLowLatencyVideoFormat(state->pixelFormats);
-    for (const auto format : {VideoPixelFormat::Nv12,
-                              VideoPixelFormat::Yuy2,
-                              VideoPixelFormat::Mjpeg,
-                              VideoPixelFormat::H264,
-                              VideoPixelFormat::Mpeg4}) {
-        if (rawAvailable && IsCompressedVideoFormat(format)) continue;
-        const bool available = std::any_of(
-            state->pixelFormats.begin(), state->pixelFormats.end(),
-            [format](const PixelFormatSupport& support) {
-                return support.format == format;
-            });
-        if (!available) continue;
-        const wchar_t* label = format == VideoPixelFormat::Nv12
-            ? L"NV12 8-bit 4:2:0"
-            : format == VideoPixelFormat::Yuy2
-                ? L"YUY2 8-bit 4:2:2"
-                : format == VideoPixelFormat::Mjpeg
-                        ? UI_TEXT(L"MJPEG (실험적 압축 호환)")
-                        : format == VideoPixelFormat::H264
-                            ? UI_TEXT(L"H.264 / AVC (실험적 압축 호환)")
-                            : UI_TEXT(L"MPEG-4 (실험적 압축 호환)");
-        const LRESULT index = SendMessageW(
-            state->pixelFormatCombo, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(label));
-        SendMessageW(state->pixelFormatCombo, CB_SETITEMDATA,
-                     static_cast<WPARAM>(index),
-                     static_cast<LPARAM>(format));
-        if (format == desiredFormat) selectedIndex = index;
-    }
-    SendMessageW(state->pixelFormatCombo, CB_SETCURSEL,
-                 static_cast<WPARAM>(selectedIndex), 0);
-    PopulateFrameRateCombo(state);
-    UpdateVideoCapabilityStatus(state);
-}
-
-static void FollowSettingsDialogMonitor(SettingsDialogState* state,
-                                        HMONITOR monitor) {
-    if (!state || !monitor ||
-        monitor == state->currentMonitor) {
-        return;
-    }
-    state->currentMonitor = monitor;
-}
-
-static void FinishSettingsDialog(HWND hwnd, SettingsDialogState* state, bool accepted) {
-    if (!state) return;
-
-    if (accepted) {
-        const VideoPreset previousVideoPreset = g_settings.videoPreset;
-        const bool previouslyRelative = g_settings.relativeWindowSize;
-        RememberCurrentBufferChoice(state);
-        const LRESULT audioIndex = SendMessageW(
-            state->audioCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT videoIndex = SendMessageW(
-            state->videoCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT presentationIndex = SendMessageW(
-            state->presentationCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT scalingIndex = SendMessageW(
-            state->scalingCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT volumeHudIndex = SendMessageW(
-            state->volumeHudCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT driftIndex = SendMessageW(
-            state->driftCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT pcmQueueIndex = SendMessageW(
-            state->pcmQueueCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT pixelFormatIndex = SendMessageW(
-            state->pixelFormatCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT frameRateIndex = SendMessageW(
-            state->frameRateCombo, CB_GETCURSEL, 0, 0);
-        const LRESULT languageIndex = SendMessageW(
-            state->languageCombo, CB_GETCURSEL, 0, 0);
-        if (languageIndex >= 0 && languageIndex <= 2) {
-            g_settings.uiLanguage = static_cast<UiLanguage>(languageIndex);
-        }
-        if (audioIndex == 1) {
-            g_settings.audioMode = AudioMode::WasapiExclusive;
-        } else {
-            g_settings.audioMode = AudioMode::WasapiShared;
-        }
-        if (videoIndex >= 0 && videoIndex < static_cast<LRESULT>(ARRAYSIZE(kVideoPresets))) {
-            g_settings.videoPreset = kVideoPresets[videoIndex].preset;
-        }
-        g_settings.presentationMode = presentationIndex == 1
-                                          ? PresentationMode::VSync
-                                          : PresentationMode::AllowTearing;
-        g_settings.scalingMode = scalingIndex == 1
-            ? ScalingMode::Sharp : ScalingMode::Smooth;
-        g_settings.wasapiBufferMs = state->selectedBufferMs;
-        if (volumeHudIndex >= 0 && volumeHudIndex <= 3) {
-            g_settings.volumeHudPosition =
-                static_cast<VolumeHudPosition>(volumeHudIndex);
-        }
-        g_settings.driftCorrection = driftIndex == 1
-                                         ? DriftCorrectionMode::Resample
-                                         : DriftCorrectionMode::Off;
-        if (pcmQueueIndex >= 0) {
-            const LRESULT queueMs = SendMessageW(
-                state->pcmQueueCombo, CB_GETITEMDATA,
-                static_cast<WPARAM>(pcmQueueIndex), 0);
-            if (queueMs != CB_ERR) {
-                g_settings.pcmQueueTargetMs = static_cast<int>(queueMs);
-            }
-        }
-        if (audioIndex == 0 && state->probeReady.load(std::memory_order_acquire) &&
-            state->probe.supported) {
-            g_settings.wasapiSharedPeriodFrames =
-                state->selectedSharedPeriodFrames;
-        }
-        g_settings.audioOutputDeviceId = SelectedAudioEndpointId(state);
-        g_settings.captureDeviceId = SelectedCaptureDeviceId(state);
-        g_settings.captureAudioDeviceId = SelectedCaptureAudioDeviceId(state);
-        if (pixelFormatIndex >= 0) {
-            const LRESULT value = SendMessageW(
-                state->pixelFormatCombo, CB_GETITEMDATA,
-                static_cast<WPARAM>(pixelFormatIndex), 0);
-            g_settings.pixelFormat = value == CB_ERR
-                ? VideoPixelFormat::Auto
-                : static_cast<VideoPixelFormat>(value);
-        }
-        if (frameRateIndex >= 0) {
-            const LRESULT value = SendMessageW(
-                state->frameRateCombo, CB_GETITEMDATA,
-                static_cast<WPARAM>(frameRateIndex), 0);
-            g_settings.videoFrameRate = value == CB_ERR
-                                            ? 0 : static_cast<int>(value);
-        }
-        g_settings.saveLog = SendMessageW(
-            state->saveLogCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        g_settings.showDiagnosticConsole = SendMessageW(
-            state->showConsoleCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        g_settings.skipStartupSettings = SendMessageW(
-            state->skipStartupCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        g_settings.muteWhenBackground = SendMessageW(
-            state->muteBackgroundCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        g_settings.allowVolumeBoost = SendMessageW(
-            state->volumeBoostCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        if (!g_settings.allowVolumeBoost &&
-            g_volumePercent.load(std::memory_order_acquire) > 100) {
-            g_volumePercent.store(100, std::memory_order_release);
-        }
-        g_settings.volumePercent = g_volumePercent.load(
-            std::memory_order_acquire);
-        g_settings.pixelPerfect = SendMessageW(
-            state->pixelCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        g_settings.relativeWindowSize = SendMessageW(
-            state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        if (g_settings.relativeWindowSize) {
-            if (g_settings.pixelPerfect ||
-                !previouslyRelative ||
-                previousVideoPreset != g_settings.videoPreset ||
-                g_settings.relativeWindowScalePpm <= 0) {
-                // Use the settings dialog's monitor as the sizing context;
-                // the saved viewer monitor is only a fallback.
-                HMONITOR baselineMonitor = state->currentMonitor;
-                if (!baselineMonitor && g_settings.hasWindowPosition) {
-                    baselineMonitor = MonitorFromPoint(
-                        POINT{g_settings.windowX, g_settings.windowY},
-                        MONITOR_DEFAULTTONULL);
-                }
-                if (!baselineMonitor) {
-                    baselineMonitor = MonitorFromWindow(
-                        hwnd, MONITOR_DEFAULTTONEAREST);
-                }
-                g_settings.relativeWindowScalePpm = RelativeScaleForMonitor(
-                    baselineMonitor);
-            }
-        }
-        g_settings.borderlessWindow = SendMessageW(
-            state->borderlessCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        g_settings.windowSnap = SendMessageW(
-            state->windowSnapCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-        SaveSettings(g_settings);
-    }
-
-    state->accepted = accepted;
-    DestroyWindow(hwnd);
-}
-
-static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
-                                         WPARAM wParam, LPARAM lParam) {
-    auto* state = reinterpret_cast<SettingsDialogState*>(
-        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-
-    if (msg == WM_NCCREATE) {
-        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        state = static_cast<SettingsDialogState*>(create->lpCreateParams);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
-    }
-
-    switch (msg) {
-    case WM_CREATE: {
-        const HINSTANCE instance = reinterpret_cast<LPCREATESTRUCTW>(lParam)->hInstance;
-        auto makeLabel = [&](const wchar_t* text, int x, int y) {
-            return CreateWindowExW(0, L"STATIC", text,
-                                   WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
-                                   x, y, 160, 24, hwnd, nullptr, instance, nullptr);
-        };
-
-        state->audioLabel = makeLabel(UI_TEXT(L"오디오 출력 모드"), 24, 24);
-        state->audioCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            180, 20, 210, 120, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_AUDIO)), instance, nullptr);
-        SendMessageW(state->audioCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(
-                         UI_TEXT(L"WASAPI Shared (호환성 우선 · 권장)")));
-        SendMessageW(state->audioCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(
-                         UI_TEXT(L"WASAPI Exclusive (지연 최소화 · 장치 독점)")));
-        SendMessageW(state->audioCombo, CB_SETCURSEL,
-                     g_settings.audioMode == AudioMode::WasapiExclusive ? 1 : 0, 0);
-
-        state->audioOutputLabel = makeLabel(UI_TEXT(L"WASAPI 출력 장치"), 24, 68);
-        state->audioOutputCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            150, 64, 250, 220, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_AUDIO_OUTPUT)),
-            instance, nullptr);
-        SendMessageW(state->audioOutputCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(
-                         UI_TEXT(L"Windows 기본 출력 장치 따라가기 (권장)")));
-        LRESULT selectedAudioEndpoint = 0;
-        for (size_t i = 0; i < state->audioEndpoints.size(); ++i) {
-            std::wstring label = state->audioEndpoints[i].name;
-            if (state->audioEndpoints[i].isDefault) label += UI_TEXT(L" (현재 기본)");
-            SendMessageW(state->audioOutputCombo, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(label.c_str()));
-            if (state->audioEndpoints[i].id ==
-                g_settings.audioOutputDeviceId) {
-                selectedAudioEndpoint = static_cast<LRESULT>(i + 1);
-            }
-        }
-        SendMessageW(state->audioOutputCombo, CB_SETCURSEL,
-                     selectedAudioEndpoint, 0);
-
-        state->selectedBufferMs = g_settings.wasapiBufferMs;
-        state->selectedSharedPeriodFrames =
-            g_settings.wasapiSharedPeriodFrames;
-
-        state->bufferLabel = makeLabel(UI_TEXT(L"WASAPI 출력 버퍼"), 24, 68);
-        state->bufferCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            180, 64, 210, 180, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_BUFFER)),
-            instance, nullptr);
-        PopulateSettingsBufferCombo(state);
-
-        state->audioStatus = CreateWindowExW(
-            0, L"STATIC", UI_TEXT(L"Shared 저지연 지원 확인 중…"),
-            WS_CHILD | WS_VISIBLE,
-            24, 104, 370, 22, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_AUDIO_STATUS)),
-            instance, nullptr);
-
-        state->volumeHudLabel = makeLabel(UI_TEXT(L"볼륨 HUD 위치"), 24, 142);
-        state->volumeHudCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            180, 138, 210, 160, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_VOLUME_HUD)),
-            instance, nullptr);
-        for (const wchar_t* label : {UI_TEXT(L"좌측 상단 (기본)"), UI_TEXT(L"우측 상단"),
-                                     UI_TEXT(L"좌측 하단"), UI_TEXT(L"우측 하단")}) {
-            SendMessageW(state->volumeHudCombo, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(label));
-        }
-        SendMessageW(
-            state->volumeHudCombo, CB_SETCURSEL,
-            static_cast<WPARAM>(g_settings.volumeHudPosition), 0);
-
-        state->volumeBoostCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"100% 이상 볼륨 증폭 허용 (최대 200%)"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 230, 400, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_VOLUME_BOOST)),
-            instance, nullptr);
-        SendMessageW(state->volumeBoostCheck, BM_SETCHECK,
-                     g_settings.allowVolumeBoost
-                         ? BST_CHECKED : BST_UNCHECKED, 0);
-        state->volumeBoostHelp = CreateWindowExW(
-            0, L"BUTTON", L"?", WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                BS_PUSHBUTTON,
-            438, 226, 24, 24, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_VOLUME_BOOST_HELP)),
-            instance, nullptr);
-        AddSettingsTooltip(
-            state, hwnd, state->volumeBoostHelp,
-            SettingsHelpText(SettingsHelpTopic::VolumeBoost));
-
-        state->driftLabel = makeLabel(UI_TEXT(L"클록 드리프트 보정"), 24, 226);
-        state->driftHelp = CreateWindowExW(
-            0, L"BUTTON", L"?", WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                BS_PUSHBUTTON,
-            162, 222, 24, 24, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_DRIFT_HELP)),
-            instance, nullptr);
-        AddSettingsTooltip(
-            state, hwnd, state->driftHelp,
-            SettingsHelpText(SettingsHelpTopic::Drift));
-        state->driftCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            192, 222, 228, 120, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_DRIFT)),
-            instance, nullptr);
-        SendMessageW(state->driftCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(
-                         UI_TEXT(L"끔 (원본 PCM · 음질 우선)")));
-        SendMessageW(state->driftCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(
-                         UI_TEXT(L"자동 리샘플링 (장시간 안정성 권장)")));
-        SendMessageW(
-            state->driftCombo, CB_SETCURSEL,
-            g_settings.driftCorrection == DriftCorrectionMode::Resample
-                ? 1 : 0,
-            0);
-
-        state->pcmQueueLabel = makeLabel(UI_TEXT(L"PCM 버퍼 목표"), 24, 274);
-        state->pcmQueueHelp = CreateWindowExW(
-            0, L"BUTTON", L"?", WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                BS_PUSHBUTTON,
-            162, 270, 24, 24, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_PCM_QUEUE_HELP)),
-            instance, nullptr);
-        AddSettingsTooltip(
-            state, hwnd, state->pcmQueueHelp,
-            SettingsHelpText(SettingsHelpTopic::PcmQueue));
-        state->pcmQueueCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            180, 270, 210, 140, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_PCM_QUEUE)),
-            instance, nullptr);
-        const wchar_t* queueLabels[] = {
-            UI_TEXT(L"10 ms (최저 지연)"),
-            UI_TEXT(L"15 ms (저지연 목표)"),
-            UI_TEXT(L"20 ms (안정 권장)"),
-            UI_TEXT(L"30 ms (안정성 우선)" )};
-        size_t selectedQueue = 0;
-        for (size_t i = 0; i < ARRAYSIZE(kPcmQueueOptionsMs); ++i) {
-            const LRESULT index = SendMessageW(
-                state->pcmQueueCombo, CB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(queueLabels[i]));
-            SendMessageW(state->pcmQueueCombo, CB_SETITEMDATA,
-                         static_cast<WPARAM>(index),
-                         kPcmQueueOptionsMs[i]);
-            if (g_settings.pcmQueueTargetMs == kPcmQueueOptionsMs[i]) {
-                selectedQueue = i;
-            }
-        }
-        SendMessageW(state->pcmQueueCombo, CB_SETCURSEL,
-                     static_cast<WPARAM>(selectedQueue), 0);
-
-        state->muteBackgroundCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"백그라운드에서 자동 음소거"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 358, 390, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_MUTE_BACKGROUND)),
-            instance, nullptr);
-        SendMessageW(state->muteBackgroundCheck, BM_SETCHECK,
-                     g_settings.muteWhenBackground
-                         ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->languageLabel = makeLabel(
-            UI_TEXT(L"언어 / Language"), 24, 392);
-        state->languageCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            180, 388, 210, 120, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_LANGUAGE)),
-            instance, nullptr);
-        SendMessageW(state->languageCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"Auto (Windows language)"));
-        SendMessageW(state->languageCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"한국어"));
-        SendMessageW(state->languageCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"English"));
-        SendMessageW(state->languageCombo, CB_SETCURSEL,
-                     static_cast<WPARAM>(g_settings.uiLanguage), 0);
-
-        state->skipStartupCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"다음 실행부터 바로 시작"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 436, 451, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_SKIP_STARTUP)),
-            instance, nullptr);
-        SendMessageW(state->skipStartupCheck, BM_SETCHECK,
-                     g_settings.skipStartupSettings
-                         ? BST_CHECKED : BST_UNCHECKED, 0);
-        state->skipStartupHint = CreateWindowExW(
-            0, L"STATIC", UI_TEXT(
-                L"저장된 설정으로 바로 실행 · Shift 실행 또는 F2로 설정 열기"),
-            WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
-            44, 424, 431, 42, hwnd, nullptr, instance, nullptr);
-        state->advancedToggle = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"▸ 고급 설정"),
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-            24, 520, 190, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_ADVANCED_TOGGLE)),
-            instance, nullptr);
-        state->versionWatermark = CreateWindowExW(
-            0, L"STATIC", kAppVersionLabel,
-            WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
-            24, 596, 260, 20, hwnd, nullptr, instance, nullptr);
-        EnableWindow(state->versionWatermark, FALSE);
-
-        state->presentationLabel = makeLabel(UI_TEXT(L"화면 표시 방식"), 24, 274);
-        state->presentationCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            180, 270, 210, 120, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_PRESENTATION)),
-            instance, nullptr);
-        SendMessageW(state->presentationCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(UI_TEXT(L"저지연")));
-        SendMessageW(state->presentationCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"VSync"));
-        SendMessageW(state->presentationCombo, CB_SETCURSEL,
-                     g_settings.presentationMode == PresentationMode::VSync
-                         ? 1 : 0, 0);
-        state->presentationHelp = CreateWindowExW(
-            0, L"BUTTON", L"?", WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                BS_PUSHBUTTON,
-            604, 20, 24, 24, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_PRESENTATION_HELP)),
-            instance, nullptr);
-        AddSettingsTooltip(
-            state, hwnd, state->presentationHelp,
-            SettingsHelpText(SettingsHelpTopic::Presentation));
-
-        state->captureDeviceLabel = makeLabel(UI_TEXT(L"캡처 장치"), 430, 68);
-        state->captureDeviceCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 64, 245, 220, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_CAPTURE_DEVICE)),
-            instance, nullptr);
-        SendMessageW(state->captureDeviceCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(
-                         UI_TEXT(L"자동 선택 (GC573 우선 · 권장)")));
-        LRESULT selectedCaptureDevice = 0;
-        for (size_t i = 0; i < state->captureDevices.size(); ++i) {
-            std::wstring label = state->captureDevices[i].name;
-            std::wstring lowered = label;
-            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-                           ::towlower);
-            if (lowered.find(L"gc573") == std::wstring::npos &&
-                lowered.find(L"live gamer 4k") == std::wstring::npos) {
-                label += UI_TEXT(L" (실험적)");
-            }
-            SendMessageW(state->captureDeviceCombo, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(label.c_str()));
-            if (state->captureDevices[i].id == g_settings.captureDeviceId) {
-                selectedCaptureDevice = static_cast<LRESULT>(i + 1);
-            }
-        }
-        SendMessageW(state->captureDeviceCombo, CB_SETCURSEL,
-                     selectedCaptureDevice, 0);
-
-        state->captureAudioDeviceLabel = makeLabel(
-            UI_TEXT(L"캡처 오디오 장치"), 430, 112);
-        state->captureAudioDeviceCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 108, 245, 220, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_CAPTURE_AUDIO_DEVICE)),
-            instance, nullptr);
-        SendMessageW(state->captureAudioDeviceCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(UI_TEXT(
-                         L"자동 선택 (영상 장치 오디오 우선 · 권장)")));
-        LRESULT selectedCaptureAudioDevice = 0;
-        for (size_t i = 0; i < state->captureAudioDevices.size(); ++i) {
-            const std::wstring& label = state->captureAudioDevices[i].name;
-            SendMessageW(state->captureAudioDeviceCombo, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(label.c_str()));
-            if (state->captureAudioDevices[i].id ==
-                g_settings.captureAudioDeviceId) {
-                selectedCaptureAudioDevice = static_cast<LRESULT>(i + 1);
-            }
-        }
-        SendMessageW(state->captureAudioDeviceCombo, CB_SETCURSEL,
-                     selectedCaptureAudioDevice, 0);
-        state->captureAudioStatus = CreateWindowExW(
-            0, L"STATIC", UI_TEXT(L"내부 오디오 확인 중…"),
-            WS_CHILD | SS_LEFTNOWORDWRAP,
-            550, 108, 245, 24, hwnd, nullptr, instance, nullptr);
-
-        state->videoLabel = makeLabel(UI_TEXT(L"캡처 해상도"), 430, 156);
-        state->videoCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 152, 245, 120, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_VIDEO)), instance, nullptr);
-        for (const auto& info : kVideoPresets) {
-            SendMessageW(state->videoCombo, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(info.label));
-        }
-        size_t selectedVideo = 0;
-        for (size_t i = 0; i < ARRAYSIZE(kVideoPresets); ++i) {
-            if (kVideoPresets[i].preset == state->initialVideoPreset) {
-                selectedVideo = i;
-                break;
-            }
-        }
-        SendMessageW(state->videoCombo, CB_SETCURSEL,
-                     static_cast<WPARAM>(selectedVideo), 0);
-
-        state->pixelFormatLabel = makeLabel(UI_TEXT(L"픽셀 포맷"), 430, 156);
-        state->pixelFormatCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 152, 245, 160, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_PIXEL_FORMAT)),
-            instance, nullptr);
-        state->frameRateLabel = makeLabel(UI_TEXT(L"프레임"), 430, 200);
-        state->frameRateCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 196, 245, 200, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_FRAME_RATE)),
-            instance, nullptr);
-        state->videoCapabilityStatus = CreateWindowExW(
-            0, L"STATIC", UI_TEXT(L"지원 모드 확인 중..."),
-            WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
-            430, 234, 365, 24, hwnd, nullptr, instance, nullptr);
-        PopulatePixelFormatCombo(state);
-
-        state->scalingLabel = makeLabel(UI_TEXT(L"화면 확대 방식"), 430, 274);
-        state->scalingCombo = CreateWindowExW(
-            0, L"COMBOBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 270, 245, 120, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_SCALING)),
-            instance, nullptr);
-        SendMessageW(state->scalingCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(UI_TEXT(L"부드럽게")));
-        SendMessageW(state->scalingCombo, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(UI_TEXT(L"선명하게")));
-        SendMessageW(state->scalingCombo, CB_SETCURSEL,
-                     g_settings.scalingMode == ScalingMode::Sharp ? 1 : 0, 0);
-
-        state->pixelCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"Pixel-perfect (1:1 · 창 크기 고정)"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 362, 250, 28, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_PIXEL)), instance, nullptr);
-        SendMessageW(state->pixelCheck, BM_SETCHECK,
-                     g_settings.pixelPerfect ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->relativeSizeCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"모니터 이동 시 상대적 창 크기 유지 (독립 옵션)"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 396, 390, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_RELATIVE_SIZE)),
-            instance, nullptr);
-        SendMessageW(state->relativeSizeCheck, BM_SETCHECK,
-                     g_settings.relativeWindowSize
-                         ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->relativeSizeWarning = CreateWindowExW(
-            0, L"STATIC",
-            UI_TEXT(L"※ Pixel-perfect와 함께 켜면 모니터 이동 시 1:1이 깨질 수 있습니다."),
-            WS_CHILD | WS_VISIBLE,
-            44, 424, 411, 24, hwnd, nullptr, instance, nullptr);
-
-        state->borderlessCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"제목 표시줄 숨기기 (borderless 창)"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 430, 300, 28, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_BORDERLESS)),
-            instance, nullptr);
-        SendMessageW(state->borderlessCheck, BM_SETCHECK,
-                     g_settings.borderlessWindow ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->windowSnapCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"창을 모니터 가장자리에 스냅 (권장)"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            24, 464, 330, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_WINDOW_SNAP)),
-            instance, nullptr);
-        SendMessageW(state->windowSnapCheck, BM_SETCHECK,
-                     g_settings.windowSnap ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->saveLogCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"진단 로그 파일 저장 (사용자 폴더)"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            430, 374, 365, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_SAVE_LOG)),
-            instance, nullptr);
-        SendMessageW(state->saveLogCheck, BM_SETCHECK,
-                     g_settings.saveLog ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->showConsoleCheck = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"진단 콘솔 창 표시"),
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-            430, 408, 365, 28, hwnd,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_SETTINGS_SHOW_CONSOLE)),
-            instance, nullptr);
-        SendMessageW(state->showConsoleCheck, BM_SETCHECK,
-                     g_settings.showDiagnosticConsole
-                         ? BST_CHECKED : BST_UNCHECKED, 0);
-
-        state->startButton = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"시작"), WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
-            285, 520, 80, 30, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_START)), instance, nullptr);
-        state->cancelButton = CreateWindowExW(
-            0, L"BUTTON", UI_TEXT(L"취소"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-            375, 520, 80, 30, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SETTINGS_CANCEL)), instance, nullptr);
-        UpdateVideoCapabilityStatus(state);
-
-        const UINT initialDpi = GetDpiForWindow(hwnd);
-        ApplySettingsFont(state, hwnd, initialDpi);
-        LayoutSettingsControls(state, initialDpi);
-        UpdateAdvancedControlVisibility(state);
-        RedrawWindow(hwnd, nullptr, nullptr,
-                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                         RDW_UPDATENOW);
-
-        const std::wstring endpointId = SelectedAudioEndpointId(state);
-        state->probeThread = std::thread([state, hwnd, endpointId]() {
-            state->probe = ProbeAudioClient3Support(endpointId);
-            state->probeReady.store(true, std::memory_order_release);
-            PostMessageW(hwnd, WM_AUDIOCLIENT3_PROBE_COMPLETE, 0, 0);
-        });
-        StartCaptureAudioProbe(state, hwnd);
-        return 0;
-    }
-
-    case WM_MOVE: {
-        if (state && state->videoCombo) {
-            HMONITOR monitor =
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            POINT cursor{};
-            if (!monitor && GetCursorPos(&cursor)) {
-                monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-            }
-            FollowSettingsDialogMonitor(state, monitor);
-        }
-        break;
-    }
-
-    case WM_DPICHANGED: {
-        const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                     suggested->right - suggested->left,
-                     suggested->bottom - suggested->top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-        ApplySettingsFont(state, hwnd, HIWORD(wParam));
-        LayoutSettingsControls(state, HIWORD(wParam));
-        RedrawWindow(hwnd, nullptr, nullptr,
-                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                         RDW_UPDATENOW);
-        return 0;
-    }
-
-    case WM_GETDPISCALEDSIZE:
-        if (lParam) {
-            *reinterpret_cast<SIZE*>(lParam) =
-                SettingsDialogOuterSize(hwnd, static_cast<UINT>(wParam), state);
-            return TRUE;
-        }
-        break;
-
-    case WM_ACTIVATE:
-        if (LOWORD(wParam) != WA_INACTIVE) {
-            RedrawWindow(hwnd, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                             RDW_UPDATENOW);
-        }
-        break;
-
-    case WM_AUDIOCLIENT3_PROBE_COMPLETE:
-        UpdateAudioClient3Status(state);
-        if (SettingsUsesSharedMode(state)) {
-            RememberCurrentBufferChoice(state);
-            PopulateSettingsBufferCombo(state);
-        }
-        return 0;
-
-    case WM_CAPTURE_AUDIO_PROBE_COMPLETE:
-        if (state) {
-            EnableWindow(state->captureDeviceCombo, TRUE);
-            UpdateCaptureAudioSelectionUi(state);
-        }
-        return 0;
-
-    case WM_SETTINGS_TOOLTIP_SHOW: {
-        const HWND target = reinterpret_cast<HWND>(wParam);
-        const HWND tooltip = reinterpret_cast<HWND>(lParam);
-        if (state && IsSettingsHelpControl(state, target) &&
-            tooltip == state->tooltipWindow) {
-            if (state->activeTooltipTarget &&
-                state->activeTooltipTarget != target) {
-                TrackSettingsTooltip(state->activeTooltipTarget, tooltip,
-                                     false);
-            }
-            POINT cursor{};
-            GetCursorPos(&cursor);
-            SendMessageW(tooltip, TTM_TRACKPOSITION, 0,
-                         MAKELPARAM(cursor.x + 16, cursor.y + 20));
-            TrackSettingsTooltip(target, tooltip, true);
-            state->activeTooltipTarget = target;
-        }
-        return 0;
-    }
-
-    case WM_SETTINGS_TOOLTIP_HIDE: {
-        const HWND target = reinterpret_cast<HWND>(wParam);
-        const HWND tooltip = reinterpret_cast<HWND>(lParam);
-        if (state && target == state->activeTooltipTarget &&
-            IsSettingsHelpControl(state, target) &&
-            tooltip == state->tooltipWindow) {
-            RECT targetRect{};
-            POINT cursor{};
-            GetWindowRect(target, &targetRect);
-            GetCursorPos(&cursor);
-            if (PtInRect(&targetRect, cursor)) return 0;
-            TrackSettingsTooltip(target, tooltip, false);
-            state->activeTooltipTarget = nullptr;
-        }
-        return 0;
-    }
-
-    case WM_COMMAND:
-        if (LOWORD(wParam) == IDC_SETTINGS_AUDIO &&
-            HIWORD(wParam) == CBN_SELCHANGE) {
-            RememberCurrentBufferChoice(state);
-            PopulateSettingsBufferCombo(state);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_AUDIO_OUTPUT &&
-            HIWORD(wParam) == CBN_SELCHANGE) {
-            if (state->probeThread.joinable()) state->probeThread.join();
-            state->probeReady.store(false, std::memory_order_release);
-            UpdateAudioClient3Status(state);
-            const std::wstring endpointId = SelectedAudioEndpointId(state);
-            state->probeThread = std::thread([state, hwnd, endpointId]() {
-                state->probe = ProbeAudioClient3Support(endpointId);
-                state->probeReady.store(true, std::memory_order_release);
-                PostMessageW(hwnd, WM_AUDIOCLIENT3_PROBE_COMPLETE, 0, 0);
-            });
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_CAPTURE_DEVICE &&
-            HIWORD(wParam) == CBN_SELCHANGE) {
-            PopulatePixelFormatCombo(state);
-            StartCaptureAudioProbe(state, hwnd);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_VIDEO &&
-            HIWORD(wParam) == CBN_SELCHANGE) {
-            PopulatePixelFormatCombo(state);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_CAPTURE_AUDIO_DEVICE &&
-            HIWORD(wParam) == CBN_SELCHANGE) {
-            UpdateCaptureAudioSelectionUi(state);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_PIXEL &&
-            HIWORD(wParam) == BN_CLICKED) {
-            LayoutSettingsControls(state, GetDpiForWindow(hwnd));
-            UpdateScalingControlVisibility(state);
-            UpdateWindowBehaviorVisibility(state);
-            RedrawWindow(hwnd, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                             RDW_UPDATENOW);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_RELATIVE_SIZE &&
-            HIWORD(wParam) == BN_CLICKED) {
-            LayoutSettingsControls(state, GetDpiForWindow(hwnd));
-            UpdateWindowBehaviorVisibility(state);
-            RedrawWindow(hwnd, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                             RDW_UPDATENOW);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_ADVANCED_TOGGLE &&
-            HIWORD(wParam) == BN_CLICKED) {
-            state->showAdvanced = !state->showAdvanced;
-            const UINT dpi = GetDpiForWindow(hwnd);
-            LayoutSettingsControls(state, dpi);
-            UpdateAdvancedControlVisibility(state);
-            const SIZE outer = SettingsDialogOuterSize(hwnd, dpi, state);
-            SetWindowPos(hwnd, nullptr, 0, 0, outer.cx, outer.cy,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-            UpdateCaptureAudioSelectionUi(state);
-            RedrawWindow(hwnd, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN |
-                             RDW_UPDATENOW);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_PIXEL_FORMAT &&
-            HIWORD(wParam) == CBN_SELCHANGE) {
-            PopulateFrameRateCombo(state);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_PRESENTATION_HELP &&
-            HIWORD(wParam) == BN_CLICKED) {
-            MessageBoxW(
-                hwnd,
-                SettingsHelpText(SettingsHelpTopic::Presentation),
-                UI_TEXT(L"화면 표시 방식"), MB_OK | MB_ICONINFORMATION);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_VOLUME_BOOST_HELP &&
-            HIWORD(wParam) == BN_CLICKED) {
-            MessageBoxW(
-                hwnd,
-                SettingsHelpText(SettingsHelpTopic::VolumeBoost),
-                UI_TEXT(L"100% 이상 볼륨 증폭"), MB_OK | MB_ICONINFORMATION);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_PCM_QUEUE_HELP &&
-            HIWORD(wParam) == BN_CLICKED) {
-            MessageBoxW(
-                hwnd,
-                SettingsHelpText(SettingsHelpTopic::PcmQueue),
-                UI_TEXT(L"PCM 버퍼 목표"), MB_OK | MB_ICONINFORMATION);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_DRIFT_HELP &&
-            HIWORD(wParam) == BN_CLICKED) {
-            MessageBoxW(
-                hwnd,
-                SettingsHelpText(SettingsHelpTopic::Drift),
-                UI_TEXT(L"클록 드리프트 보정"), MB_OK | MB_ICONINFORMATION);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_START) {
-            FinishSettingsDialog(hwnd, state, true);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDC_SETTINGS_CANCEL) {
-            FinishSettingsDialog(hwnd, state, false);
-            return 0;
-        }
-        break;
-
-    case WM_CLOSE:
-        FinishSettingsDialog(hwnd, state, false);
-        return 0;
-    }
-
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
-}
-
-static bool ShowSettingsDialog(HINSTANCE hInst) {
-    static const wchar_t kSettingsClass[] = L"LowLatencyCaptureViewerSettingsDialogClass";
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSW wc{};
-        wc.lpfnWndProc = SettingsWndProc;
-        wc.hInstance = hInst;
-        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-        wc.lpszClassName = kSettingsClass;
-        if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-            return false;
-        }
-        registered = true;
-    }
-
-    SettingsDialogState state{};
-    state.captureDevices = EnumerateCaptureDevices();
-    state.captureAudioDevices = EnumerateCaptureAudioDevices();
-    state.audioEndpoints = EnumerateAudioEndpoints();
-    POINT cursor{};
-    GetCursorPos(&cursor);
-    const HMONITOR settingsMonitor = MonitorFromPoint(
-        cursor, MONITOR_DEFAULTTOPRIMARY);
-    state.currentMonitor = settingsMonitor;
-    UINT settingsDpiX = GetDpiForSystem();
-    UINT settingsDpiY = settingsDpiX;
-    if (FAILED(GetDpiForMonitor(settingsMonitor, MDT_EFFECTIVE_DPI,
-                                &settingsDpiX, &settingsDpiY))) {
-        settingsDpiX = GetDpiForSystem();
-    }
-    const UINT settingsDpi = settingsDpiX;
-    const DWORD settingsStyle = WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
-    const DWORD settingsExStyle = WS_EX_DLGMODALFRAME;
-    RECT settingsRect{0, 0,
-                      SettingsPixels(kSettingsClientWidthDip, settingsDpi),
-                      SettingsPixels(SettingsClientHeightDip(&state), settingsDpi)};
-    AdjustWindowRectExForDpi(&settingsRect, settingsStyle, FALSE,
-                             settingsExStyle, settingsDpi);
-    const SIZE settingsOuter{settingsRect.right - settingsRect.left,
-                             settingsRect.bottom - settingsRect.top};
-    MONITORINFO settingsMonitorInfo{sizeof(settingsMonitorInfo)};
-    GetMonitorInfoW(settingsMonitor, &settingsMonitorInfo);
-    state.initialVideoPreset = g_settings.videoPreset;
-    const RECT work = settingsMonitorInfo.rcWork;
-    const int settingsX = work.left +
-        ((work.right - work.left) - settingsOuter.cx) / 2;
-    const int settingsY = work.top +
-        ((work.bottom - work.top) - settingsOuter.cy) / 2;
-        HWND hwnd = CreateWindowExW(
-        settingsExStyle,
-        kSettingsClass, UI_TEXT(L"Low Latency Capture Viewer 설정"),
-        settingsStyle,
-        settingsX, settingsY, settingsOuter.cx, settingsOuter.cy,
-        nullptr, nullptr, hInst, &state);
-    if (!hwnd) return false;
-
-    SetForegroundWindow(hwnd);
-    MSG msg{};
-    while (IsWindow(hwnd)) {
-        const BOOL result = GetMessageW(&msg, nullptr, 0, 0);
-        if (result <= 0) break;
-        if (msg.message == WM_MOUSEMOVE && state.tooltipWindow) {
-            const HWND target = IsSettingsHelpControl(&state, msg.hwnd)
-                ? msg.hwnd : state.activeTooltipTarget;
-            if (target) {
-                SendMessageW(hwnd,
-                             IsSettingsHelpControl(&state, msg.hwnd)
-                                 ? WM_SETTINGS_TOOLTIP_SHOW
-                                 : WM_SETTINGS_TOOLTIP_HIDE,
-                             reinterpret_cast<WPARAM>(target),
-                             reinterpret_cast<LPARAM>(state.tooltipWindow));
-            }
-        }
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    if (state.probeThread.joinable()) state.probeThread.join();
-    if (state.captureAudioProbeThread.joinable()) {
-        state.captureAudioProbeThread.join();
-    }
-    for (HFONT font : state.uiFonts) DeleteObject(font);
-    return state.accepted;
-}
-
 // -----------------------------------------------------------------------------
 // Win32 UI
 // -----------------------------------------------------------------------------
-
-// Window interaction state belongs to the viewer rather than application-wide
-// globals. It is intentionally used only on the UI thread.
-static ViewerWindowState g_viewerWindow{};
-static constexpr int kWindowSnapDistanceDip = 20;
-static constexpr int kWindowSnapReleaseDip = 20;
-
-static void ResetWindowSnapState() {
-    g_viewerWindow.snap = {};
-}
-
-static UINT EffectiveMonitorDpi(HMONITOR monitor, HWND fallbackWindow) {
-    UINT dpiX = 0;
-    UINT dpiY = 0;
-    if (monitor && SUCCEEDED(GetDpiForMonitor(
-                       monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) && dpiX) {
-        return dpiX;
-    }
-    const UINT windowDpi = fallbackWindow ? GetDpiForWindow(fallbackWindow) : 0;
-    return windowDpi ? windowDpi : USER_DEFAULT_SCREEN_DPI;
-}
-
-static SIZE DesiredClientPixelsForMonitor(HMONITOR monitor) {
-    const auto& video = CurrentVideoPreset();
-    MONITORINFO info{sizeof(info)};
-    if (!monitor || !GetMonitorInfoW(monitor, &info)) {
-        return CalculateClientPixels(g_settings, video, SIZE{}, 0);
-    }
-    return CalculateClientPixels(
-        g_settings, video,
-        SIZE{info.rcMonitor.right - info.rcMonitor.left,
-             info.rcMonitor.bottom - info.rcMonitor.top},
-        RelativeScaleForMonitor(monitor));
-}
-
-static SIZE InitialClientPixelsForMonitor(HMONITOR monitor) {
-    const auto& video = CurrentVideoPreset();
-    // Monitor-relative sizing is independent from Pixel-perfect. When it is
-    // enabled, restore the same monitor-relative scale that was used before
-    // shutdown, including when the saved monitor is a smaller display.
-    if (g_settings.relativeWindowSize) {
-        return DesiredClientPixelsForMonitor(monitor);
-    }
-    if (g_settings.pixelPerfect) return SIZE{video.width, video.height};
-    return DesiredClientPixelsForMonitor(monitor);
-}
-
-static SIZE DesiredWindowOuterSize(HWND hwnd, HMONITOR monitor, UINT dpi) {
-    const SIZE client = DesiredClientPixelsForMonitor(monitor);
-    const DWORD style =
-        static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-    const DWORD exStyle =
-        static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-    return OuterSizeForClientPixels(client.cx, client.cy,
-                                    style, exStyle, dpi);
-}
-
-static void NormalizeWindowSize(HWND hwnd, bool clampToWorkArea) {
-    // Only strict pixel-perfect without monitor-relative behavior is fixed.
-    // When both options are enabled, relative sizing is allowed to change the
-    // size programmatically as the window crosses monitors.
-    if (!hwnd || !g_settings.pixelPerfect ||
-        g_settings.relativeWindowSize || g_viewerWindow.fullscreen) return;
-    RECT current{};
-    if (!GetWindowRect(hwnd, &current)) return;
-    const HMONITOR currentMonitor =
-        MonitorFromRect(&current, MONITOR_DEFAULTTONEAREST);
-    const UINT dpi = EffectiveMonitorDpi(currentMonitor, hwnd);
-    const SIZE desired = DesiredWindowOuterSize(
-        hwnd, currentMonitor, dpi);
-    int x = current.left;
-    int y = current.top;
-    if (clampToWorkArea) {
-        MONITORINFO info{sizeof(info)};
-        const HMONITOR monitor =
-            MonitorFromRect(&current, MONITOR_DEFAULTTONEAREST);
-        if (monitor && GetMonitorInfoW(monitor, &info)) {
-            const int maximumX =
-                (std::max)(info.rcWork.left, info.rcWork.right - desired.cx);
-            const int maximumY =
-                (std::max)(info.rcWork.top, info.rcWork.bottom - desired.cy);
-            x = std::clamp(x, static_cast<int>(info.rcWork.left), maximumX);
-            y = std::clamp(y, static_cast<int>(info.rcWork.top), maximumY);
-        }
-    }
-
-    const int currentWidth = current.right - current.left;
-    const int currentHeight = current.bottom - current.top;
-    if (currentWidth != desired.cx || currentHeight != desired.cy ||
-        current.left != x || current.top != y) {
-        SetWindowPos(hwnd, nullptr, x, y, desired.cx, desired.cy,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-}
-
-static void RememberRelativeScaleFromWindow(HWND hwnd) {
-    if (!hwnd || !g_settings.relativeWindowSize ||
-        g_settings.pixelPerfect) return;
-    RECT client{};
-    if (!GetClientRect(hwnd, &client)) return;
-    const HMONITOR monitor =
-        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{sizeof(info)};
-    if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
-    const int clientWidth = client.right - client.left;
-    const int clientHeight = client.bottom - client.top;
-    const int monitorWidth = info.rcMonitor.right - info.rcMonitor.left;
-    const int monitorHeight = info.rcMonitor.bottom - info.rcMonitor.top;
-    if (clientWidth <= 0 || clientHeight <= 0 ||
-        monitorWidth <= 0 || monitorHeight <= 0) return;
-    const int widthScale = static_cast<int>(
-        static_cast<int64_t>(clientWidth) * kRelativeScaleUnit /
-        monitorWidth);
-    const int heightScale = static_cast<int>(
-        static_cast<int64_t>(clientHeight) * kRelativeScaleUnit /
-        monitorHeight);
-    g_settings.relativeWindowScalePpm = std::clamp(
-        (std::max)(widthScale, heightScale),
-        kRelativeScaleUnit / 4, kRelativeScaleUnit);
-}
-
-static void ApplyRelativeSizeForMonitor(HWND hwnd, HMONITOR monitor,
-                                        const POINT& cursor,
-                                        RECT& movingRect) {
-    if (!g_settings.relativeWindowSize || !monitor ||
-        monitor == g_viewerWindow.relativeMoveMonitor) {
-        return;
-    }
-    const int oldWidth = movingRect.right - movingRect.left;
-    const int oldHeight = movingRect.bottom - movingRect.top;
-    if (oldWidth <= 0 || oldHeight <= 0) return;
-
-    const UINT dpi = EffectiveMonitorDpi(monitor, hwnd);
-    const SIZE desired = DesiredWindowOuterSize(hwnd, monitor, dpi);
-    const double cursorRatioX = std::clamp(
-        static_cast<double>(cursor.x - movingRect.left) / oldWidth,
-        0.0, 1.0);
-    const double cursorRatioY = std::clamp(
-        static_cast<double>(cursor.y - movingRect.top) / oldHeight,
-        0.0, 1.0);
-    movingRect.left = cursor.x -
-        static_cast<int>(std::lround(cursorRatioX * desired.cx));
-    movingRect.top = cursor.y -
-        static_cast<int>(std::lround(cursorRatioY * desired.cy));
-    movingRect.right = movingRect.left + desired.cx;
-    movingRect.bottom = movingRect.top + desired.cy;
-    fwprintf(stderr,
-             L"[video] monitor-relative move: outer %ld x %ld at %u dpi\n",
-             desired.cx, desired.cy, dpi);
-    g_viewerWindow.relativeMoveMonitor = monitor;
-}
-
-struct MonitorLookup {
-    std::wstring wantedDevice;
-    HMONITOR match = nullptr;
-    MONITORINFOEXW info{};
-};
-
-static BOOL CALLBACK FindMonitorCallback(HMONITOR monitor, HDC, LPRECT,
-                                         LPARAM contextValue) {
-    auto* context = reinterpret_cast<MonitorLookup*>(contextValue);
-    MONITORINFOEXW info{};
-    info.cbSize = sizeof(info);
-    if (GetMonitorInfoW(monitor, &info) &&
-        _wcsicmp(info.szDevice, context->wantedDevice.c_str()) == 0) {
-        context->match = monitor;
-        context->info = info;
-        return FALSE;
-    }
-    return TRUE;
-}
-
-static bool RestoredWindowOrigin(const SIZE& outerSize, POINT& origin) {
-    if (!g_settings.hasWindowPosition) return false;
-    MONITORINFOEXW monitorInfo{};
-    monitorInfo.cbSize = sizeof(monitorInfo);
-    HMONITOR monitor = nullptr;
-    if (!g_settings.monitorDevice.empty()) {
-        MonitorLookup lookup{};
-        lookup.wantedDevice = g_settings.monitorDevice;
-        EnumDisplayMonitors(nullptr, nullptr, FindMonitorCallback,
-                            reinterpret_cast<LPARAM>(&lookup));
-        monitor = lookup.match;
-        if (monitor) monitorInfo = lookup.info;
-    }
-    if (!monitor) {
-        const POINT saved{g_settings.windowX, g_settings.windowY};
-        monitor = MonitorFromPoint(saved, MONITOR_DEFAULTTONULL);
-        if (monitor) GetMonitorInfoW(monitor, &monitorInfo);
-    }
-    if (!monitor) {
-        monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-        GetMonitorInfoW(monitor, &monitorInfo);
-        origin.x = monitorInfo.rcWork.left +
-                   ((monitorInfo.rcWork.right - monitorInfo.rcWork.left) -
-                    outerSize.cx) / 2;
-        origin.y = monitorInfo.rcWork.top +
-                   ((monitorInfo.rcWork.bottom - monitorInfo.rcWork.top) -
-                    outerSize.cy) / 2;
-        return true;
-    }
-
-    const RECT work = monitorInfo.rcWork;
-    const int maximumX = (std::max)(work.left, work.right - outerSize.cx);
-    const int maximumY = (std::max)(work.top, work.bottom - outerSize.cy);
-    origin.x = std::clamp(g_settings.windowX,
-                          static_cast<int>(work.left), maximumX);
-    origin.y = std::clamp(g_settings.windowY,
-                          static_cast<int>(work.top), maximumY);
-    return true;
-}
-
-static void PersistWindowPosition(HWND hwnd) {
-    RECT rect{};
-    if (g_viewerWindow.fullscreen && g_viewerWindow.hasLastWindowedRect) {
-        rect = g_viewerWindow.lastWindowedRect;
-    } else if (!GetWindowRect(hwnd, &rect)) {
-        return;
-    }
-    const HMONITOR monitor =
-        MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
-    MONITORINFOEXW monitorInfo{};
-    monitorInfo.cbSize = sizeof(monitorInfo);
-    GetMonitorInfoW(monitor, &monitorInfo);
-    g_settings.hasWindowPosition = true;
-    g_settings.windowX = rect.left;
-    g_settings.windowY = rect.top;
-    g_settings.monitorDevice = monitorInfo.szDevice;
-
-    EnsureUserDataDirectory();
-    const std::wstring path = SettingsPath();
-    wchar_t value[32]{};
-    swprintf_s(value, L"%d", g_settings.windowX);
-    WritePrivateProfileStringW(L"Window", L"X", value, path.c_str());
-    swprintf_s(value, L"%d", g_settings.windowY);
-    WritePrivateProfileStringW(L"Window", L"Y", value, path.c_str());
-    WritePrivateProfileStringW(L"Window", L"Monitor",
-                               g_settings.monitorDevice.c_str(),
-                               path.c_str());
-}
-
-static void ApplyWindowEdgeSnap(HWND hwnd, RECT& movingRect) {
-    if (!g_settings.windowSnap || g_viewerWindow.fullscreen ||
-        (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
-        ResetWindowSnapState();
-        return;
-    }
-
-    POINT cursor{};
-    if (!GetCursorPos(&cursor)) return;
-    const HMONITOR monitor =
-        MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO monitorInfo{sizeof(monitorInfo)};
-    if (!monitor || !GetMonitorInfoW(monitor, &monitorInfo)) return;
-
-    const UINT dpi = EffectiveMonitorDpi(monitor, hwnd);
-    const int snapDistance =
-        (std::max)(1, MulDiv(kWindowSnapDistanceDip, dpi,
-                            USER_DEFAULT_SCREEN_DPI));
-    const int releaseDistance =
-        (std::max)(1, MulDiv(kWindowSnapReleaseDip, dpi,
-                            USER_DEFAULT_SCREEN_DPI));
-    const int width = movingRect.right - movingRect.left;
-    const int height = movingRect.bottom - movingRect.top;
-    const RECT work = monitorInfo.rcWork;
-    bool horizontalReleased = false;
-    if (g_viewerWindow.snap.horizontal == HorizontalSnapEdge::Left) {
-        const int cursorDelta =
-            cursor.x - g_viewerWindow.snap.horizontalCursorAnchor;
-        const bool release = std::abs(cursorDelta) >= releaseDistance;
-        if (release) {
-            g_viewerWindow.snap.horizontal = HorizontalSnapEdge::None;
-            g_viewerWindow.snap.suppressHorizontal = true;
-            horizontalReleased = true;
-        } else {
-            movingRect.left = g_viewerWindow.snap.horizontalSnapCoordinate;
-            movingRect.right = movingRect.left + width;
-        }
-    } else if (g_viewerWindow.snap.horizontal == HorizontalSnapEdge::Right) {
-        const int cursorDelta =
-            cursor.x - g_viewerWindow.snap.horizontalCursorAnchor;
-        const bool release = std::abs(cursorDelta) >= releaseDistance;
-        if (release) {
-            g_viewerWindow.snap.horizontal = HorizontalSnapEdge::None;
-            g_viewerWindow.snap.suppressHorizontal = true;
-            horizontalReleased = true;
-        } else {
-            movingRect.right = g_viewerWindow.snap.horizontalSnapCoordinate;
-            movingRect.left = movingRect.right - width;
-        }
-    }
-
-    if (g_viewerWindow.snap.horizontal == HorizontalSnapEdge::None) {
-        const bool outsideHorizontalZone =
-            std::abs(movingRect.left - work.left) > snapDistance &&
-            std::abs(movingRect.right - work.right) > snapDistance;
-        if (g_viewerWindow.snap.suppressHorizontal) {
-            if (outsideHorizontalZone) {
-                g_viewerWindow.snap.suppressHorizontal = false;
-            }
-        } else if (!horizontalReleased) {
-            if (std::abs(movingRect.left - work.left) <= snapDistance) {
-                movingRect.left = work.left;
-                movingRect.right = movingRect.left + width;
-                g_viewerWindow.snap.horizontal = HorizontalSnapEdge::Left;
-                g_viewerWindow.snap.horizontalCursorAnchor = cursor.x;
-                g_viewerWindow.snap.horizontalSnapCoordinate = work.left;
-            } else if (std::abs(movingRect.right - work.right) <= snapDistance) {
-                movingRect.right = work.right;
-                movingRect.left = movingRect.right - width;
-                g_viewerWindow.snap.horizontal = HorizontalSnapEdge::Right;
-                g_viewerWindow.snap.horizontalCursorAnchor = cursor.x;
-                g_viewerWindow.snap.horizontalSnapCoordinate = work.right;
-            }
-        }
-    }
-
-    bool verticalReleased = false;
-    if (g_viewerWindow.snap.vertical == VerticalSnapEdge::Top) {
-        const int cursorDelta =
-            cursor.y - g_viewerWindow.snap.verticalCursorAnchor;
-        const bool release = std::abs(cursorDelta) >= releaseDistance;
-        if (release) {
-            g_viewerWindow.snap.vertical = VerticalSnapEdge::None;
-            g_viewerWindow.snap.suppressVertical = true;
-            verticalReleased = true;
-        } else {
-            movingRect.top = g_viewerWindow.snap.verticalSnapCoordinate;
-            movingRect.bottom = movingRect.top + height;
-        }
-    } else if (g_viewerWindow.snap.vertical == VerticalSnapEdge::Bottom) {
-        const int cursorDelta =
-            cursor.y - g_viewerWindow.snap.verticalCursorAnchor;
-        const bool release = std::abs(cursorDelta) >= releaseDistance;
-        if (release) {
-            g_viewerWindow.snap.vertical = VerticalSnapEdge::None;
-            g_viewerWindow.snap.suppressVertical = true;
-            verticalReleased = true;
-        } else {
-            movingRect.bottom = g_viewerWindow.snap.verticalSnapCoordinate;
-            movingRect.top = movingRect.bottom - height;
-        }
-    }
-
-    if (g_viewerWindow.snap.vertical == VerticalSnapEdge::None) {
-        const bool outsideVerticalZone =
-            std::abs(movingRect.top - work.top) > snapDistance &&
-            std::abs(movingRect.bottom - work.bottom) > snapDistance;
-        if (g_viewerWindow.snap.suppressVertical) {
-            if (outsideVerticalZone) {
-                g_viewerWindow.snap.suppressVertical = false;
-            }
-        } else if (!verticalReleased) {
-            if (std::abs(movingRect.top - work.top) <= snapDistance) {
-                movingRect.top = work.top;
-                movingRect.bottom = movingRect.top + height;
-                g_viewerWindow.snap.vertical = VerticalSnapEdge::Top;
-                g_viewerWindow.snap.verticalCursorAnchor = cursor.y;
-                g_viewerWindow.snap.verticalSnapCoordinate = work.top;
-            } else if (std::abs(movingRect.bottom - work.bottom) <= snapDistance) {
-                movingRect.bottom = work.bottom;
-                movingRect.top = movingRect.bottom - height;
-                g_viewerWindow.snap.vertical = VerticalSnapEdge::Bottom;
-                g_viewerWindow.snap.verticalCursorAnchor = cursor.y;
-                g_viewerWindow.snap.verticalSnapCoordinate = work.bottom;
-            }
-        }
-    }
-}
-
-static void ConstrainWindowRectToVideoAspect(HWND hwnd, RECT& sizingRect,
-                                             UINT sizingEdge) {
-    if (!hwnd || g_viewerWindow.fullscreen || g_settings.pixelPerfect) return;
-    const auto& video = CurrentVideoPreset();
-    if (video.width <= 0 || video.height <= 0) return;
-
-    const UINT dpi = GetDpiForWindow(hwnd);
-    const DWORD style =
-        static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-    const DWORD exStyle =
-        static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-    RECT frame{0, 0, 0, 0};
-    if (!AdjustWindowRectExForDpi(&frame, style, FALSE, exStyle, dpi)) {
-        AdjustWindowRectEx(&frame, style, FALSE, exStyle);
-    }
-    const int frameWidth = static_cast<int>(frame.right - frame.left);
-    const int frameHeight = static_cast<int>(frame.bottom - frame.top);
-    constexpr int kMinimumClientWidth = 320;
-    constexpr int kMinimumClientHeight = 180;
-    const int minimumOuterWidth = frameWidth + kMinimumClientWidth;
-    const int minimumOuterHeight = frameHeight + kMinimumClientHeight;
-    const int proposedWidth = (std::max)(
-        minimumOuterWidth,
-        static_cast<int>(sizingRect.right - sizingRect.left));
-    const int proposedHeight = (std::max)(
-        minimumOuterHeight,
-        static_cast<int>(sizingRect.bottom - sizingRect.top));
-
-    auto heightFromWidth = [&](int outerWidth) {
-        const int clientWidth =
-            (std::max)(kMinimumClientWidth, outerWidth - frameWidth);
-        return frameHeight + MulDiv(clientWidth, video.height, video.width);
-    };
-    auto widthFromHeight = [&](int outerHeight) {
-        const int clientHeight =
-            (std::max)(kMinimumClientHeight, outerHeight - frameHeight);
-        return frameWidth + MulDiv(clientHeight, video.width, video.height);
-    };
-
-    const bool verticalEdge =
-        sizingEdge == WMSZ_TOP || sizingEdge == WMSZ_BOTTOM;
-    const bool horizontalEdge =
-        sizingEdge == WMSZ_LEFT || sizingEdge == WMSZ_RIGHT;
-    int outerWidth = proposedWidth;
-    int outerHeight = proposedHeight;
-    if (verticalEdge) {
-        outerWidth = widthFromHeight(proposedHeight);
-    } else if (horizontalEdge) {
-        outerHeight = heightFromWidth(proposedWidth);
-    } else {
-        const int widthDrivenHeight = heightFromWidth(proposedWidth);
-        const int heightDrivenWidth = widthFromHeight(proposedHeight);
-        if (std::abs(widthDrivenHeight - proposedHeight) <=
-            std::abs(heightDrivenWidth - proposedWidth)) {
-            outerHeight = widthDrivenHeight;
-        } else {
-            outerWidth = heightDrivenWidth;
-        }
-    }
-
-    const LONG left = sizingRect.left;
-    const LONG top = sizingRect.top;
-    const LONG right = sizingRect.right;
-    const LONG bottom = sizingRect.bottom;
-    switch (sizingEdge) {
-    case WMSZ_LEFT:
-        sizingRect.left = right - outerWidth;
-        sizingRect.bottom = top + outerHeight;
-        break;
-    case WMSZ_RIGHT:
-        sizingRect.right = left + outerWidth;
-        sizingRect.bottom = top + outerHeight;
-        break;
-    case WMSZ_TOP:
-        sizingRect.top = bottom - outerHeight;
-        sizingRect.right = left + outerWidth;
-        break;
-    case WMSZ_BOTTOM:
-        sizingRect.bottom = top + outerHeight;
-        sizingRect.right = left + outerWidth;
-        break;
-    case WMSZ_TOPLEFT:
-        sizingRect.left = right - outerWidth;
-        sizingRect.top = bottom - outerHeight;
-        break;
-    case WMSZ_TOPRIGHT:
-        sizingRect.right = left + outerWidth;
-        sizingRect.top = bottom - outerHeight;
-        break;
-    case WMSZ_BOTTOMLEFT:
-        sizingRect.left = right - outerWidth;
-        sizingRect.bottom = top + outerHeight;
-        break;
-    case WMSZ_BOTTOMRIGHT:
-        sizingRect.right = left + outerWidth;
-        sizingRect.bottom = top + outerHeight;
-        break;
-    default:
-        break;
-    }
-}
-
-static LRESULT BorderlessHitTest(HWND hwnd, LPARAM lParam) {
-    RECT windowRect{};
-    if (!GetWindowRect(hwnd, &windowRect)) return HTCLIENT;
-    const POINT cursor{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-    if (!g_settings.pixelPerfect) {
-        const UINT dpi = GetDpiForWindow(hwnd);
-        const int grip = (std::max)(6, MulDiv(8, dpi, 96));
-        const bool left = cursor.x >= windowRect.left &&
-                          cursor.x < windowRect.left + grip;
-        const bool right = cursor.x < windowRect.right &&
-                           cursor.x >= windowRect.right - grip;
-        const bool top = cursor.y >= windowRect.top &&
-                         cursor.y < windowRect.top + grip;
-        const bool bottom = cursor.y < windowRect.bottom &&
-                            cursor.y >= windowRect.bottom - grip;
-        if (left && top) return HTTOPLEFT;
-        if (right && top) return HTTOPRIGHT;
-        if (left && bottom) return HTBOTTOMLEFT;
-        if (right && bottom) return HTBOTTOMRIGHT;
-        if (left) return HTLEFT;
-        if (right) return HTRIGHT;
-        if (top) return HTTOP;
-        if (bottom) return HTBOTTOM;
-    }
-    return HTCAPTION;
-}
-
-static LRESULT CALLBACK VideoHostSubclassProc(
-    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
-    UINT_PTR, DWORD_PTR) {
-    if (msg == WM_NCHITTEST) {
-        const HWND parent = GetParent(hwnd);
-        if (parent && g_settings.borderlessWindow && !g_viewerWindow.fullscreen) {
-            // Let the same-thread parent perform the hit test. Returning an
-            // edge code from the child would try to resize the child instead.
-            return HTTRANSPARENT;
-        }
-    }
-    if (msg == WM_NCDESTROY) {
-        RemoveWindowSubclass(hwnd, VideoHostSubclassProc, 1);
-    }
-    return DefSubclassProc(hwnd, msg, wParam, lParam);
-}
-
-static void ToggleFullscreen(HWND hwnd, bool automaticStartup = false) {
-    if (!g_viewerWindow.fullscreen) {
-        GetWindowRect(hwnd, &g_viewerWindow.lastWindowedRect);
-        g_viewerWindow.hasLastWindowedRect = true;
-        g_viewerWindow.previousStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        GetWindowPlacement(hwnd, &g_viewerWindow.previousPlacement);
-
-        MONITORINFO mi{ sizeof(mi) };
-        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
-
-        SetWindowLongPtrW(hwnd, GWL_STYLE, g_viewerWindow.previousStyle & ~WS_OVERLAPPEDWINDOW);
-        SetWindowPos(hwnd, HWND_TOP,
-                     mi.rcMonitor.left, mi.rcMonitor.top,
-                     mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top,
-                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-        ShowCursor(FALSE);
-        g_viewerWindow.fullscreen = true;
-        g_viewerWindow.autoFullscreen = automaticStartup;
-    } else {
-        SetWindowLongPtrW(hwnd, GWL_STYLE, g_viewerWindow.previousStyle);
-        SetWindowPlacement(hwnd, &g_viewerWindow.previousPlacement);
-        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE |
-                     SWP_NOZORDER | SWP_NOOWNERZORDER);
-        ShowCursor(TRUE);
-        g_viewerWindow.fullscreen = false;
-        g_viewerWindow.autoFullscreen = false;
-    }
-}
-
-static bool SelectedResolutionMatchesMonitor(HWND hwnd) {
-    MONITORINFO monitorInfo{sizeof(monitorInfo)};
-    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if (!GetMonitorInfoW(monitor, &monitorInfo)) return false;
-
-    const auto& video = CurrentVideoPreset();
-    const int monitorWidth = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
-    const int monitorHeight = monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top;
-    return video.width == monitorWidth && video.height == monitorHeight;
-}
-
-static constexpr UINT WM_TOGGLE_RUNTIME_OSD = WM_APP + 91;
-static constexpr UINT WM_OPEN_SETTINGS = WM_APP + 92;
 
 static void FormatAudioErrorAge(uint64_t lastErrorMs, uint64_t nowMs,
                                 wchar_t* output, size_t outputCount) {
@@ -3222,10 +428,10 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
         if (value.size() <= maximum) return value;
         return value.substr(0, maximum > 1 ? maximum - 1 : 0) + L"…";
     };
-    const std::wstring captureName = compactName(g_activeCaptureDeviceName, 34);
+    const std::wstring captureName = compactName(g_app.activeCaptureDeviceName, 34);
     const std::wstring outputName = compactName(ActiveAudioOutputName(), 26);
     const VideoPixelFormat activeFormat = static_cast<VideoPixelFormat>(
-        g_activePixelFormat.load(std::memory_order_acquire));
+        g_app.activePixelFormat.load(std::memory_order_acquire));
     const bool compressedVideo = IsCompressedVideoFormat(activeFormat);
     const wchar_t* chromaText = compressedVideo
                                     ? L"decode→4:2:0"
@@ -3245,33 +451,33 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
         ? L"DirectShow → Media Foundation → D3D11"
         : L"DirectShow → D3D11";
     const int configuredFps =
-        g_videoConfiguredFps.load(std::memory_order_acquire) > 0
-            ? g_videoConfiguredFps.load(std::memory_order_relaxed)
+        g_app.videoConfiguredFps.load(std::memory_order_acquire) > 0
+            ? g_app.videoConfiguredFps.load(std::memory_order_relaxed)
             : RequestedVideoFrameRate();
     const int64_t latencyUs =
-        g_videoAppLatencyUs.load(std::memory_order_acquire);
+        g_app.videoAppLatencyUs.load(std::memory_order_acquire);
     const UINT32 audioFrames =
-        g_audioActualBufferFrames.load(std::memory_order_acquire);
+        g_app.audioActualBufferFrames.load(std::memory_order_acquire);
     const UINT32 capturePacketFrames =
-        g_audioCapturePacketFrames.load(std::memory_order_acquire);
+        g_app.audioCapturePacketFrames.load(std::memory_order_acquire);
     const int64_t captureIntervalUs =
-        g_audioCaptureIntervalUs.load(std::memory_order_acquire);
+        g_app.audioCaptureIntervalUs.load(std::memory_order_acquire);
     const UINT32 queuedFrames =
-        g_audioRingFrames.load(std::memory_order_acquire) +
-        g_audioResamplerFrames.load(std::memory_order_acquire);
+        g_app.audioRingFrames.load(std::memory_order_acquire) +
+        g_app.audioResamplerFrames.load(std::memory_order_acquire);
     const UINT32 queueTargetFrames =
-        g_audioQueueTargetFrames.load(std::memory_order_acquire);
+        g_app.audioQueueTargetFrames.load(std::memory_order_acquire);
     const UINT32 observedMinimumFrames =
-        g_audioMinimumPreRenderFrames.load(std::memory_order_acquire);
+        g_app.audioMinimumPreRenderFrames.load(std::memory_order_acquire);
     const UINT32 minimumPreRenderFrames =
         observedMinimumFrames == UINT32_MAX
             ? queuedFrames : observedMinimumFrames;
     const UINT32 paddingFrames =
-        g_audioWasapiPaddingFrames.load(std::memory_order_acquire);
+        g_app.audioWasapiPaddingFrames.load(std::memory_order_acquire);
     const wchar_t* presentationText =
-        g_settings.presentationMode == PresentationMode::VSync
+        g_app.settings.presentationMode == PresentationMode::VSync
             ? L"VSync"
-            : g_videoTearing.load(std::memory_order_acquire)
+            : g_app.videoTearing.load(std::memory_order_acquire)
                   ? UI_TEXT(L"저지연") : L"Immediate";
     wchar_t latencyText[64]{};
     if (latencyUs >= 0) {
@@ -3281,28 +487,28 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
     }
 
     const uint64_t underrunEvents =
-        g_underruns.load(std::memory_order_relaxed);
-    const uint64_t overrunEvents = g_ring.Overruns();
+        g_app.underruns.load(std::memory_order_relaxed);
+    const uint64_t overrunEvents = g_app.ring.Overruns();
     const uint64_t underrunFrames =
-        g_audioUnderrunFrames.load(std::memory_order_acquire);
+        g_app.audioUnderrunFrames.load(std::memory_order_acquire);
     const uint64_t overrunFrames =
-        g_audioOverrunFrames.load(std::memory_order_acquire);
+        g_app.audioOverrunFrames.load(std::memory_order_acquire);
     const uint64_t monitorStartMs =
-        g_audioMonitorStartMs.load(std::memory_order_acquire);
+        g_app.audioMonitorStartMs.load(std::memory_order_acquire);
     const uint64_t nowMs = GetTickCount64();
     const uint64_t elapsedMs = monitorStartMs && nowMs >= monitorStartMs
         ? nowMs - monitorStartMs : 0;
     const uint64_t lastErrorMs = (std::max)(
-        g_audioLastUnderrunMs.load(std::memory_order_acquire),
-        g_audioLastOverrunMs.load(std::memory_order_acquire));
+        g_app.audioLastUnderrunMs.load(std::memory_order_acquire),
+        g_app.audioLastOverrunMs.load(std::memory_order_acquire));
     const uint64_t lastErrorAgeMs = lastErrorMs && nowMs >= lastErrorMs
         ? nowMs - lastErrorMs : UINT64_MAX;
     const uint64_t totalErrorEvents = underrunEvents + overrunEvents;
     const uint64_t latePacketUnderruns = (std::min)(
-        g_audioLatePacketUnderruns.load(std::memory_order_acquire),
+        g_app.audioLatePacketUnderruns.load(std::memory_order_acquire),
         underrunEvents);
     const uint64_t resamplerUnderruns = (std::min)(
-        g_audioResamplerUnderruns.load(std::memory_order_acquire),
+        g_app.audioResamplerUnderruns.load(std::memory_order_acquire),
         underrunEvents - latePacketUnderruns);
     const uint64_t queueDepletionUnderruns =
         underrunEvents - latePacketUnderruns - resamplerUnderruns;
@@ -3319,12 +525,12 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
                         ARRAYSIZE(lastErrorText));
 
     const int activeCorrectionPpm =
-        g_audioResamplePpm.load(std::memory_order_acquire);
+        g_app.audioResamplePpm.load(std::memory_order_acquire);
     const bool trackingActive = AudioTrackingActive();
     const wchar_t* clockDiagnosis = trackingActive
         ? UI_TEXT(L"측정 중") : UI_TEXT(L"워밍업 · 시작 5초 제외");
     if (monitorStartMs) {
-        if (g_settings.driftCorrection ==
+        if (g_app.settings.driftCorrection ==
             DriftCorrectionMode::Resample) {
             if (resamplerUnderruns > 0 &&
                 lastErrorAgeMs <= 10 * 60 * 1000) {
@@ -3359,7 +565,7 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
         ? UI_TEXT(L"측정 중") : UI_TEXT(L"워밍업 · 시작 5초 제외");
     if (monitorStartMs) {
         if (underrunEvents == 0) {
-            queueDiagnosis = g_settings.pcmQueueTargetMs ==
+            queueDiagnosis = g_app.settings.pcmQueueTargetMs ==
                                      kLowestPcmQueueMs
                 ? UI_TEXT(L"최저 지연 · 오류 없음") : UI_TEXT(L"PCM 버퍼 여유 정상");
         } else if (lastErrorAgeMs > 10 * 60 * 1000) {
@@ -3374,9 +580,9 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
     }
 
     const int logicalVolume =
-        g_volumePercent.load(std::memory_order_acquire);
+        g_app.volumePercent.load(std::memory_order_acquire);
     const bool backgroundMuted =
-        g_backgroundAudioMuted.load(std::memory_order_acquire);
+        g_app.backgroundAudioMuted.load(std::memory_order_acquire);
     const wchar_t* volumeProcessing = backgroundMuted
         ? UI_TEXT(L"백그라운드 음소거 중")
         : logicalVolume == 100
@@ -3386,11 +592,11 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
               : UI_TEXT(L"PCM 감쇠 적용");
 
     const wchar_t* scaleText =
-        g_settings.pixelPerfect && g_settings.relativeWindowSize
+        g_app.settings.pixelPerfect && g_app.settings.relativeWindowSize
             ? UI_TEXT(L"Pixel-perfect 시작 · Monitor-relative 이동")
-            : g_settings.pixelPerfect
+            : g_app.settings.pixelPerfect
                   ? UI_TEXT(L"Pixel-perfect (고정 크기)")
-                  : g_settings.relativeWindowSize
+                  : g_app.settings.relativeWindowSize
                         ? L"Scaled · Monitor-relative" : UI_TEXT(L"Scaled (비율 고정)");
     const wchar_t* osdFormat = IsEnglishUi()
         ? L"Capture diagnostics                              [Tab close]\n"
@@ -3436,22 +642,22 @@ std::wstring BuildRuntimeOsdText(int outputWidth, int outputHeight) {
         outputHeight,
         scaleText,
         presentationText,
-        g_osdInputFps.load(std::memory_order_acquire),
-        g_osdPresentFps.load(std::memory_order_acquire), latencyText,
+        g_app.osdInputFps.load(std::memory_order_acquire),
+        g_app.osdPresentFps.load(std::memory_order_acquire), latencyText,
         static_cast<unsigned long long>(
-            g_videoCapturedFrames.load(std::memory_order_relaxed)),
+            g_app.videoCapturedFrames.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(
-            g_videoPresentedFrames.load(std::memory_order_relaxed)),
+            g_app.videoPresentedFrames.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(
-            g_videoReplacedFrames.load(std::memory_order_relaxed)),
-        g_settings.audioMode == AudioMode::WasapiExclusive
+            g_app.videoReplacedFrames.load(std::memory_order_relaxed)),
+        g_app.settings.audioMode == AudioMode::WasapiExclusive
             ? L"Exclusive" : L"Shared",
         outputName.c_str(),
         1000.0 * audioFrames / kSampleRate,
         1000.0 * paddingFrames / kSampleRate,
         1000.0 * capturePacketFrames / kSampleRate,
         captureIntervalUs / 1000.0,
-        g_settings.driftCorrection == DriftCorrectionMode::Resample
+        g_app.settings.driftCorrection == DriftCorrectionMode::Resample
             ? UI_TEXT(L"자동 리샘플링") : UI_TEXT(L"끔 (원본 PCM)"),
         activeCorrectionPpm, clockDiagnosis,
         1000.0 * queuedFrames / kSampleRate,
@@ -3482,16 +688,16 @@ static void UpdateOsdRates() {
         std::chrono::duration<double>(now - previousTime).count();
     if (seconds <= 0.0) return;
     const uint64_t captured =
-        g_videoCapturedFrames.load(std::memory_order_relaxed);
+        g_app.videoCapturedFrames.load(std::memory_order_relaxed);
     const uint64_t presented =
-        g_videoPresentedFrames.load(std::memory_order_relaxed);
+        g_app.videoPresentedFrames.load(std::memory_order_relaxed);
     if (!OsdTrackingActive()) {
         trackingStarted = false;
         previousCaptured = captured;
         previousPresented = presented;
         previousTime = now;
-        g_osdInputFps.store(0.0, std::memory_order_release);
-        g_osdPresentFps.store(0.0, std::memory_order_release);
+        g_app.osdInputFps.store(0.0, std::memory_order_release);
+        g_app.osdPresentFps.store(0.0, std::memory_order_release);
         return;
     }
     if (!trackingStarted) {
@@ -3501,9 +707,9 @@ static void UpdateOsdRates() {
         previousTime = now;
         return;
     }
-    g_osdInputFps.store((captured - previousCaptured) / seconds,
+    g_app.osdInputFps.store((captured - previousCaptured) / seconds,
                         std::memory_order_release);
-    g_osdPresentFps.store((presented - previousPresented) / seconds,
+    g_app.osdPresentFps.store((presented - previousPresented) / seconds,
                           std::memory_order_release);
     previousCaptured = captured;
     previousPresented = presented;
@@ -3511,12 +717,12 @@ static void UpdateOsdRates() {
 }
 
 static void ToggleRuntimeOsd() {
-    const bool visible = !g_osdVisible.load(std::memory_order_acquire);
-    g_osdVisible.store(visible, std::memory_order_release);
-    g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+    const bool visible = !g_app.osdVisible.load(std::memory_order_acquire);
+    g_app.osdVisible.store(visible, std::memory_order_release);
+    g_app.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
-static bool AdjustVolumeFromWheel(HWND root, WPARAM wParam, LPARAM lParam) {
+bool AdjustVolumeFromWheel(HWND root, WPARAM wParam, LPARAM lParam) {
     const POINT screenPoint{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
     HWND hovered = WindowFromPoint(screenPoint);
     if (!hovered || GetAncestor(hovered, GA_ROOT) != root) return false;
@@ -3527,55 +733,55 @@ static bool AdjustVolumeFromWheel(HWND root, WPARAM wParam, LPARAM lParam) {
     wheelRemainder %= WHEEL_DELTA;
     if (steps == 0) return true;
 
-    const int current = g_volumePercent.load(std::memory_order_acquire);
-    const int maximum = g_settings.allowVolumeBoost
+    const int current = g_app.volumePercent.load(std::memory_order_acquire);
+    const int maximum = g_app.settings.allowVolumeBoost
         ? kMaximumVolumePercent : 100;
     const int adjusted = std::clamp(current + steps * 5, 0, maximum);
-    g_volumePercent.store(adjusted, std::memory_order_release);
-    if (g_activeWasapiRenderer) g_activeWasapiRenderer->SetVolume(adjusted);
-    g_settings.volumePercent = adjusted;
-    g_volumeHudUntilMs.store(GetTickCount64() + 1200,
+    g_app.volumePercent.store(adjusted, std::memory_order_release);
+    if (g_app.activeWasapiRenderer) g_app.activeWasapiRenderer->SetVolume(adjusted);
+    g_app.settings.volumePercent = adjusted;
+    g_app.volumeHudUntilMs.store(GetTickCount64() + 1200,
                              std::memory_order_release);
-    g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+    g_app.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
-static void UpdateBackgroundAudioMute(bool appActive) {
-    const bool mute = g_settings.muteWhenBackground && !appActive;
-    const bool previous = g_backgroundAudioMuted.exchange(
+void UpdateBackgroundAudioMute(bool appActive) {
+    const bool mute = g_app.settings.muteWhenBackground && !appActive;
+    const bool previous = g_app.backgroundAudioMuted.exchange(
         mute, std::memory_order_acq_rel);
-    if (g_activeWasapiRenderer) g_activeWasapiRenderer->SetBackgroundMuted(mute);
+    if (g_app.activeWasapiRenderer) g_app.activeWasapiRenderer->SetBackgroundMuted(mute);
     if (previous == mute) return;
     fwprintf(stderr, L"[audio] background auto-mute: %s\n",
              mute ? L"on" : L"off");
-    g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+    g_app.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
-static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE:
-        g_videoHost = CreateWindowExW(
+        g_app.videoHost = CreateWindowExW(
             0, L"STATIC", nullptr,
             WS_CHILD | WS_VISIBLE | SS_BLACKRECT,
             0, 0, 100, 100,
             hwnd, nullptr,
             reinterpret_cast<LPCREATESTRUCTW>(lParam)->hInstance,
             nullptr);
-        if (g_videoHost) {
-            SetWindowSubclass(g_videoHost, VideoHostSubclassProc, 1, 0);
+        if (g_app.videoHost) {
+            SetWindowSubclass(g_app.videoHost, VideoHostSubclassProc, 1, 0);
         }
         SetTimer(hwnd, 1, 500, nullptr);
         return 0;
 
     case WM_SIZE:
-        if (g_videoHost) {
-            MoveWindow(g_videoHost, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        if (g_app.videoHost) {
+            MoveWindow(g_app.videoHost, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
         }
         return 0;
 
     case WM_SIZING:
-        if (lParam && !g_viewerWindow.fullscreen && !g_settings.pixelPerfect) {
-            g_viewerWindow.manualResizeInProgress = true;
+        if (lParam && !g_app.viewerWindow.fullscreen && !g_app.settings.pixelPerfect) {
+            g_app.viewerWindow.manualResizeInProgress = true;
             ConstrainWindowRectToVideoAspect(
                 hwnd, *reinterpret_cast<RECT*>(lParam),
                 static_cast<UINT>(wParam));
@@ -3586,7 +792,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_TIMER:
         if (wParam == 1) {
             UpdateOsdRates();
-            g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+            g_app.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
             return 0;
         }
         break;
@@ -3596,8 +802,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
 
     case WM_GETDPISCALEDSIZE:
-        if ((g_settings.pixelPerfect || g_settings.relativeWindowSize) &&
-            !g_viewerWindow.fullscreen && lParam) {
+        if ((g_app.settings.pixelPerfect || g_app.settings.relativeWindowSize) &&
+            !g_app.viewerWindow.fullscreen && lParam) {
             const UINT pendingDpi = static_cast<UINT>(wParam);
             POINT cursor{};
             GetCursorPos(&cursor);
@@ -3614,8 +820,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         break;
 
     case WM_DPICHANGED:
-        if ((g_settings.pixelPerfect || g_settings.relativeWindowSize) &&
-            !g_viewerWindow.fullscreen) {
+        if ((g_app.settings.pixelPerfect || g_app.settings.relativeWindowSize) &&
+            !g_app.viewerWindow.fullscreen) {
             const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
             fwprintf(stderr,
                      L"[video] DPI changed: %u dpi, suggested outer %ld x %ld\n",
@@ -3631,8 +837,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_ENTERSIZEMOVE:
         ResetWindowSnapState();
-        g_viewerWindow.manualResizeInProgress = false;
-        g_viewerWindow.relativeMoveMonitor =
+        g_app.viewerWindow.manualResizeInProgress = false;
+        g_app.viewerWindow.relativeMoveMonitor =
             MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         return 0;
 
@@ -3653,16 +859,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_EXITSIZEMOVE:
         ResetWindowSnapState();
-        g_viewerWindow.relativeMoveMonitor = nullptr;
-        if (g_viewerWindow.manualResizeInProgress) {
+        g_app.viewerWindow.relativeMoveMonitor = nullptr;
+        if (g_app.viewerWindow.manualResizeInProgress) {
             RememberRelativeScaleFromWindow(hwnd);
         }
-        g_viewerWindow.manualResizeInProgress = false;
+        g_app.viewerWindow.manualResizeInProgress = false;
         NormalizeWindowSize(hwnd, true);
         return 0;
 
     case WM_NCHITTEST:
-        if (g_settings.borderlessWindow && !g_viewerWindow.fullscreen) {
+        if (g_app.settings.borderlessWindow && !g_app.viewerWindow.fullscreen) {
             return BorderlessHitTest(hwnd, lParam);
         }
         break;
@@ -3681,10 +887,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         if (wParam == VK_ESCAPE) {
-            if (g_viewerWindow.fullscreen && !g_viewerWindow.autoFullscreen) {
+            if (g_app.viewerWindow.fullscreen && !g_app.viewerWindow.autoFullscreen) {
                 ToggleFullscreen(hwnd);
             } else {
-                if (g_viewerWindow.fullscreen) ShowCursor(TRUE);
+                if (g_app.viewerWindow.fullscreen) ShowCursor(TRUE);
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             return 0;
@@ -3702,23 +908,23 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_OPEN_SETTINGS:
         // The capture graph and WASAPI renderer are rebuilt only after this
         // window has closed and their threads have joined.
-        g_restartToSettings.store(true, std::memory_order_release);
+        g_app.restartToSettings.store(true, std::memory_order_release);
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return 0;
 
     case WM_CLOSE:
         PersistWindowPosition(hwnd);
-        g_viewerWindow.windowPositionPersisted = true;
+        g_app.viewerWindow.windowPositionPersisted = true;
         DestroyWindow(hwnd);
         return 0;
 
     case WM_DESTROY:
         KillTimer(hwnd, 1);
-        if (!g_viewerWindow.windowPositionPersisted) PersistWindowPosition(hwnd);
-        g_settings.volumePercent =
-            g_volumePercent.load(std::memory_order_acquire);
-        SaveSettings(g_settings);
-        g_running.store(false);
+        if (!g_app.viewerWindow.windowPositionPersisted) PersistWindowPosition(hwnd);
+        g_app.settings.volumePercent =
+            g_app.volumePercent.load(std::memory_order_acquire);
+        SaveSettings(g_app.settings);
+        g_app.running.store(false);
         PostQuitMessage(0);
         return 0;
     }
@@ -3726,7 +932,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-static void RelaunchWithSettings() {
+void RelaunchWithSettings() {
     wchar_t executable[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executable,
                                              ARRAYSIZE(executable));
@@ -3747,357 +953,33 @@ static void RelaunchWithSettings() {
     }
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX commonControls{
-        sizeof(commonControls), ICC_WIN95_CLASSES};
-    InitCommonControlsEx(&commonControls);
-
-    g_settings = LoadSettings();
-    WasapiRenderer wasapiRenderer({
-        g_ring, g_audioActualBufferFrames, g_audioWasapiPaddingFrames,
-        g_audioCapturePacketFrames, g_audioRingFrames, g_audioResamplerFrames,
-        g_audioMinimumPreRenderFrames, g_audioQueueTargetFrames,
-        g_audioResamplePpm, g_audioResampledOutputFrames,
-        g_audioUnderrunFrames, g_audioLastUnderrunMs,
-        g_audioLastCaptureCallbackMs, g_audioLatePacketUnderruns,
-        g_audioResamplerUnderruns, g_defaultAudioEndpointGeneration,
-        g_underruns, g_audioTrackingStartMs, g_overlayGeneration});
-    g_activeWasapiRenderer = &wasapiRenderer;
-    g_volumePercent.store(g_settings.volumePercent, std::memory_order_release);
-    const LaunchOptions launchOptions = ParseLaunchOptions(commandLine);
-    const bool smokeTest = launchOptions.smokeTest;
-    const bool longSmokeTest = launchOptions.longSmokeTest;
-    const bool overlaySmokeTest = launchOptions.overlaySmokeTest;
-    if (overlaySmokeTest) {
-        g_osdVisible.store(true, std::memory_order_release);
-        g_volumeHudUntilMs.store(GetTickCount64() + 20'000,
-                                 std::memory_order_release);
-        g_overlayGeneration.fetch_add(1, std::memory_order_relaxed);
-    }
-    const bool shiftLaunch = !smokeTest &&
-        (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-    const bool showStartupSettings = ShouldShowStartupSettings(
-        launchOptions, shiftLaunch, g_settings.skipStartupSettings);
-    if (showStartupSettings && !ShowSettingsDialog(hInst)) return 0;
-
-    // Allocate a console for prototype diagnostics.
-    const BOOL allocatedConsole = AllocConsole();
-    if (allocatedConsole && !g_settings.showDiagnosticConsole) {
-        const HWND console = GetConsoleWindow();
-        if (console) ShowWindow(console, SW_HIDE);
-    }
-    if (allocatedConsole && g_settings.showDiagnosticConsole) {
-        const HWND console = GetConsoleWindow();
-        if (console) ShowWindow(console, SW_SHOW);
-    }
-    FILE* f = nullptr;
-    if (smokeTest) {
-        EnsureUserDataDirectory();
-        CreateDirectoryW(LogDirectory().c_str(), nullptr);
-        const std::wstring logPath = LogDirectory() + L"\\smoke-test.log";
-        _wfreopen_s(&f, L"CONOUT$", L"w", stdout);
-        FILE* logFile = nullptr;
-        if (_wfreopen_s(&logFile, logPath.c_str(), L"w", stderr) != 0 ||
-            !logFile) {
-            // Keep diagnostics alive even when a restricted profile blocks
-            // LocalAppData writes (for example, in a CI smoke-test runner).
-            _wfreopen_s(&f, L"CONOUT$", L"w", stderr);
-            fwprintf(stderr, L"[log] unable to open smoke-test log: %s\n",
-                     logPath.c_str());
-        }
-    } else {
-        _wfreopen_s(&f, L"CONOUT$", L"w", stdout);
-        _wfreopen_s(&f, L"CONOUT$", L"w", stderr);
-    }
-    if (!smokeTest) OpenSavedLog(g_settings.saveLog);
-    const std::wstring initialAudioEndpointName = ConfiguredAudioEndpointName(
-        g_settings.audioOutputDeviceId, UI_TEXT(L"선택 장치 없음"),
-        UI_TEXT(L" (기본)"), UI_TEXT(L"Windows 기본 장치"));
-    SetActiveAudioOutputName(initialAudioEndpointName);
-    wasapiRenderer.SetInitialEndpointName(initialAudioEndpointName);
-
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = WndProc;
-    wc.hInstance = hInst;
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    wc.lpszClassName = L"LowLatencyCaptureViewerClass";
-
-    if (!RegisterClassW(&wc)) {
-        CloseSavedLog();
-        return 1;
-    }
-
-    const auto& video = CurrentVideoPreset();
-    const wchar_t* audioLabel =
-        g_settings.audioMode == AudioMode::WasapiExclusive
-            ? L"WASAPI Exclusive" : L"WASAPI Shared";
-    wchar_t title[256]{};
-    const wchar_t* videoLabel =
-        g_settings.presentationMode == PresentationMode::VSync
-            ? L"Single Graph / Direct D3D11 / VSync"
-            : L"Single Graph / Direct D3D11 / Tearing";
-    swprintf_s(title,
-               L"Low Latency Capture Viewer - %dx%d @ %dfps - %s - %s",
-               video.width, video.height, RequestedVideoFrameRate(), audioLabel,
-               videoLabel);
-
-    const DWORD fixedWindowStyle =
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
-    const DWORD windowStyle = g_settings.borderlessWindow
-                                  ? (WS_POPUP | WS_VISIBLE)
-                                  : g_settings.pixelPerfect
-                                        ? fixedWindowStyle
-                                        : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-    constexpr DWORD windowExStyle = 0;
-    const POINT initialMonitorPoint = g_settings.hasWindowPosition
-        ? POINT{g_settings.windowX, g_settings.windowY}
-        : POINT{0, 0};
-    const HMONITOR initialMonitor = MonitorFromPoint(
-        initialMonitorPoint, MONITOR_DEFAULTTOPRIMARY);
-    const SIZE initialClient = InitialClientPixelsForMonitor(initialMonitor);
-    const UINT initialDpi = EffectiveMonitorDpi(initialMonitor, nullptr);
-    const SIZE outerSize = OuterSizeForClientPixels(
-        initialClient.cx, initialClient.cy, windowStyle, windowExStyle,
-        initialDpi);
-    if (g_settings.relativeWindowSize) {
-        fwprintf(stderr,
-                 L"[video] monitor-relative scale: %.2f%%, initial client %ld x %ld\n",
-                 100.0 * g_settings.relativeWindowScalePpm /
-                     kRelativeScaleUnit,
-                 initialClient.cx, initialClient.cy);
-    }
-    POINT restoredOrigin{};
-    const bool restoreOrigin =
-        RestoredWindowOrigin(outerSize, restoredOrigin);
-
-    HWND hwnd = CreateWindowExW(
-        windowExStyle, wc.lpszClassName, title,
-        windowStyle,
-        restoreOrigin ? restoredOrigin.x : CW_USEDEFAULT,
-        restoreOrigin ? restoredOrigin.y : CW_USEDEFAULT,
-        outerSize.cx, outerSize.cy,
-        nullptr, nullptr, hInst, nullptr);
-
-    if (!hwnd) {
-        CloseSavedLog();
-        return 1;
-    }
-    NormalizeWindowSize(hwnd, true);
-    RECT clientRect{};
-    GetClientRect(hwnd, &clientRect);
-    fwprintf(stderr, L"[video] window client area: %ld x %ld%s\n",
-             clientRect.right - clientRect.left,
-             clientRect.bottom - clientRect.top,
-             g_settings.pixelPerfect
-                 ? L" (pixel-perfect)"
-                 : g_settings.relativeWindowSize
-                       ? L" (monitor-relative)" : L"");
-    ShowWindow(hwnd, show);
-    UpdateWindow(hwnd);
-    DWORD foregroundProcessId = 0;
-    const HWND foregroundWindow = GetForegroundWindow();
-    if (foregroundWindow) {
-        GetWindowThreadProcessId(foregroundWindow, &foregroundProcessId);
-    }
-    UpdateBackgroundAudioMute(
-        foregroundProcessId == GetCurrentProcessId());
-
-    // Monitor-relative sizing deliberately restores the saved window ratio.
-    // Do not let a coincidental capture/monitor resolution match replace that
-    // restored size with startup fullscreen.
-    if (g_settings.pixelPerfect && !g_settings.relativeWindowSize &&
-        SelectedResolutionMatchesMonitor(hwnd)) {
-        fwprintf(stderr,
-                 L"[video] selected resolution matches monitor; entering borderless fullscreen.\n");
-        ToggleFullscreen(hwnd, true);
-    }
-
-    const uint64_t trackingStartMs = GetTickCount64();
-    g_osdTrackingStartMs.store(trackingStartMs + kOsdTrackingWarmupMs,
-                               std::memory_order_release);
-    g_audioTrackingStartMs.store(trackingStartMs + kAudioTrackingWarmupMs,
-                                 std::memory_order_release);
-    fwprintf(stderr,
-             L"[osd] video statistics warmup: first %llu ms excluded.\n",
-             static_cast<unsigned long long>(kOsdTrackingWarmupMs));
-    fwprintf(stderr,
-             L"[osd] audio diagnostics warmup: first %llu ms excluded.\n",
-             static_cast<unsigned long long>(kAudioTrackingWarmupMs));
-
-    // One DirectShow graph owns one selected capture-filter instance and both
-    // its video and audio branches. WASAPI remains an independent consumer.
-    if (!wasapiRenderer.Start(g_settings)) {
-        fwprintf(stderr, L"[audio] failed to start WASAPI renderer thread.\n");
-    }
-    std::thread unifiedCaptureThread([hwnd, smokeTest]() {
-        if (!UnifiedCaptureRenderLoop(g_videoHost) && g_running.load()) {
-            fwprintf(stderr, L"[capture] single capture graph stopped.\n");
-            if (!smokeTest) {
-                const HRESULT failure =
-                    g_captureFailureHr.load(std::memory_order_acquire);
-                const std::wstring failureText = HrText(failure);
-                wchar_t message[768]{};
-                const bool compressedRequested = IsCompressedVideoFormat(
-                    g_settings.pixelFormat);
-                const wchar_t* failureFormat = compressedRequested
-                    ? (IsEnglishUi()
-                        ? L"Experimental compressed capture initialization failed.\n\n"
-                          L"Error: 0x%08X  %s\n\n"
-                          L"The selected device exposes a compressed %s stream, but "
-                          L"Windows could not provide a compatible Media Foundation "
-                          L"decoder or the device's compressed stream was not accepted.\n"
-                          L"Close other capture applications, try the device's other "
-                          L"compressed format or frame rate, and attach the diagnostic "
-                          L"log when reporting the result. Raw NV12/YUY2 remains the "
-                          L"recommended lowest-latency path."
-                        : L"실험적 압축 캡처 초기화에 실패했습니다.\n\n"
-                          L"오류: 0x%08X  %s\n\n"
-                          L"선택한 장치가 %s 압축 스트림을 제공하지만, Windows에서 "
-                          L"호환되는 Media Foundation 디코더를 찾지 못했거나 장치의 "
-                          L"압축 스트림을 수락하지 못했습니다.\n"
-                          L"다른 캡처 프로그램을 종료한 뒤, 장치의 다른 압축 포맷이나 "
-                          L"프레임을 시도하고 결과를 제보할 때 진단 로그를 첨부해 주세요. "
-                          L"최저 지연에는 기존 NV12/YUY2 원시 경로를 권장합니다.")
-                    : IsEnglishUi()
-                    ? L"Video capture initialization failed.\n\n"
-                      L"Error: 0x%08X  %s\n\n"
-                      L"The selected device may not provide the requested "
-                      L"resolution/FPS/pixel format or a compatible 48 kHz "
-                      L"stereo PCM capture-audio input.\n"
-                      L"Close other apps that may be using the capture device "
-                      L"(for example OBS or the vendor capture utility), then "
-                      L"Try Auto pixel format, another resolution, or select "
-                      L"a capture audio device. If logging "
-                      L"is enabled, check the logs folder under LocalAppData."
-                    : L"캡처 영상 초기화에 실패했습니다.\n\n"
-                      L"오류: 0x%08X  %s\n\n"
-                      L"선택한 장치가 지정한 해상도/FPS/픽셀 포맷 또는 "
-                      L"호환되는 48 kHz 스테레오 PCM 캡처 오디오 입력을 "
-                      L"제공하지 않을 수 있습니다.\n"
-                      L"OBS 또는 제조사 캡처 프로그램처럼 캡처 장치를 사용 중인 "
-                      L"다른 앱을 먼저 종료한 뒤, "
-                      L"자동 픽셀 포맷, 다른 해상도 또는 캡처 오디오 장치를 "
-                      L"선택해 다시 시도하고, "
-                      L"로그 저장을 켠 경우 사용자 데이터 폴더의 logs를 확인해 주세요.";
-                swprintf_s(
-                    message,
-                    failureFormat,
-                    static_cast<unsigned int>(failure),
-                    failureText.c_str(), PixelFormatName(g_settings.pixelFormat));
-                MessageBoxW(hwnd, message, L"Low Latency Capture Viewer",
-                            MB_OK | MB_ICONERROR);
-                g_restartToSettings.store(true, std::memory_order_release);
-            }
-            g_running.store(false);
-            PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        }
-    });
-    std::thread smokeTestStopper;
-    if (smokeTest) {
-        smokeTestStopper = std::thread([hwnd, longSmokeTest]() {
-            const int tenths = longSmokeTest ? 600 : 100;
-            for (int i = 0; i < tenths && g_running.load(); ++i) {
-                Sleep(100);
-            }
-            if (g_running.load()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        });
-    }
-
-    MSG m{};
-    while (g_running.load() && GetMessageW(&m, nullptr, 0, 0) > 0) {
-        if (m.message == WM_MOUSEWHEEL &&
-            AdjustVolumeFromWheel(hwnd, m.wParam, m.lParam)) {
-            continue;
-        }
-        // Keyboard focus can belong to the video-host child. Key messages do
-        // not bubble to its parent, so intercept Tab at the thread message-loop
-        // level and route one toggle command to the main window.
-        if (m.message == WM_KEYDOWN && m.wParam == VK_TAB &&
-            GetKeyState(VK_CONTROL) >= 0) {
-            SendMessageW(hwnd, WM_TOGGLE_RUNTIME_OSD, 0, 0);
-            continue;
-        }
-        if (m.message == WM_KEYDOWN && m.wParam == VK_F2) {
-            SendMessageW(hwnd, WM_OPEN_SETTINGS, 0, 0);
-            continue;
-        }
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-
-    g_running.store(false);
-
-    wasapiRenderer.Stop();
-    if (unifiedCaptureThread.joinable()) unifiedCaptureThread.join();
-    g_activeWasapiRenderer = nullptr;
-    if (smokeTestStopper.joinable()) smokeTestStopper.join();
-    if (smokeTest) {
-        fwprintf(stderr,
-                 L"[smoke] captured=%llu presented=%llu replaced=%llu "
-                 L"latest-app-latency=%.3f ms\n",
-                 static_cast<unsigned long long>(
-                     g_videoCapturedFrames.load(std::memory_order_acquire)),
-                 static_cast<unsigned long long>(
-                     g_videoPresentedFrames.load(std::memory_order_acquire)),
-                 static_cast<unsigned long long>(
-                     g_videoReplacedFrames.load(std::memory_order_acquire)),
-                 g_videoAppLatencyUs.load(std::memory_order_acquire) / 1000.0);
-        fwprintf(
-            stderr,
-            L"[smoke-audio] packet=%u frames/%.2f ms interval=%.2f ms "
-            L"average-packet=%.2f ms average-interval=%.2f ms "
-            L"ring=%.2f ms padding=%.2f ms correction=%+d ppm "
-            L"underruns=%llu/%llu frames overruns=%llu/%llu frames\n",
-            g_audioCapturePacketFrames.load(std::memory_order_acquire),
-            1000.0 * g_audioCapturePacketFrames.load(
-                         std::memory_order_relaxed) /
-                kSampleRate,
-            g_audioCaptureIntervalUs.load(std::memory_order_acquire) / 1000.0,
-            g_audioCaptureCallbacks.load(std::memory_order_acquire) > 0
-                ? 1000.0 * g_audioCaptureFrames.load(
-                               std::memory_order_acquire) /
-                      g_audioCaptureCallbacks.load(
-                          std::memory_order_relaxed) /
-                      kSampleRate
-                : 0.0,
-            g_audioCaptureCallbacks.load(std::memory_order_acquire) > 1
-                ? g_audioCaptureIntervalTotalUs.load(
-                      std::memory_order_acquire) /
-                      1000.0 /
-                      (g_audioCaptureCallbacks.load(
-                           std::memory_order_relaxed) - 1)
-                : 0.0,
-            1000.0 *
-                (g_audioRingFrames.load(std::memory_order_acquire) +
-                 g_audioResamplerFrames.load(std::memory_order_acquire)) /
-                kSampleRate,
-            1000.0 * g_audioWasapiPaddingFrames.load(
-                         std::memory_order_acquire) /
-                kSampleRate,
-            g_audioResamplePpm.load(std::memory_order_acquire),
-            static_cast<unsigned long long>(
-                g_underruns.load(std::memory_order_acquire)),
-            static_cast<unsigned long long>(
-                g_audioUnderrunFrames.load(std::memory_order_acquire)),
-            static_cast<unsigned long long>(
-                g_ring.Overruns()),
-            static_cast<unsigned long long>(
-                g_audioOverrunFrames.load(std::memory_order_acquire)));
-        fwprintf(stderr, L"[smoke-overlay] rendered=%llu same-swapchain=%s\n",
-                 static_cast<unsigned long long>(
-                     g_overlayRenderedFrames.load(
-                         std::memory_order_acquire)),
-                 g_overlayRenderedFrames.load(std::memory_order_relaxed) > 0
-                     ? L"yes" : L"hidden");
-        fwprintf(stderr, L"[smoke-volume] final=%d%%\n",
-                 g_volumePercent.load(std::memory_order_acquire));
-    }
-    const bool restartToSettings =
-        !smokeTest && g_restartToSettings.exchange(false,
-                                                    std::memory_order_acq_rel);
-    CloseSavedLog();
-    if (restartToSettings) RelaunchWithSettings();
-    return 0;
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine,
+                     int show) {
+    CaptureGraphRuntime captureRuntime{
+        g_app.settings, g_app.ring, g_app.running, g_app.captureAudioAvailable,
+        g_app.captureFailureHr, g_app.directVideoActive, g_app.osdVisible,
+        g_app.overlayGeneration, g_app.overlayRenderedFrames, g_app.volumeHudUntilMs,
+        g_app.volumePercent, g_app.activePixelFormat, g_app.videoStride,
+        g_app.videoConfiguredFps, g_app.videoTearing, g_app.videoAppLatencyUs,
+        g_app.videoCapturedFrames, g_app.videoPresentedFrames, g_app.videoReplacedFrames,
+        g_app.audioCapturePacketFrames, g_app.audioCaptureIntervalUs,
+        g_app.audioCaptureIntervalTotalUs, g_app.audioCaptureCallbacks,
+        g_app.audioCaptureFrames, g_app.audioMonitorStartMs,
+        g_app.audioLastCaptureCallbackMs, g_app.audioTrackingStartMs,
+        g_app.audioCaptureAllocatorFrames, g_app.audioCaptureAllocatorBuffers,
+        g_app.activeCaptureDeviceName, g_app.activeCaptureAudioDeviceName,
+        &CurrentVideoPreset, &RequestedVideoFrameRate,
+        &UpdateConfiguredVideoTitle, &OsdTrackingActive,
+        &BuildRuntimeOsdText, &IsEnglishUi};
+    ApplicationRuntime runtime{
+        captureRuntime, g_app.restartToSettings, g_app.osdTrackingStartMs,
+        g_app.audioActualBufferFrames, g_app.audioWasapiPaddingFrames,
+        g_app.audioRingFrames, g_app.audioResamplerFrames,
+        g_app.audioMinimumPreRenderFrames, g_app.audioQueueTargetFrames,
+        g_app.audioResamplePpm, g_app.audioResampledOutputFrames,
+        g_app.audioUnderrunFrames, g_app.audioOverrunFrames, g_app.audioLastUnderrunMs,
+        g_app.audioLatePacketUnderruns, g_app.audioResamplerUnderruns,
+        g_app.defaultAudioEndpointGeneration, g_app.underruns,
+        g_app.activeWasapiRenderer, g_app.videoHost, g_app.viewerWindow};
+    return RunApplication(hInst, commandLine, show, runtime);
 }

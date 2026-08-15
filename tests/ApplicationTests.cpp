@@ -20,10 +20,40 @@ void TestForceSettingsOverridesSkipPreference() {
     REQUIRE(options.forceSettings);
     REQUIRE(ShouldShowStartupSettings(options, false, true));
 }
+
+void TestNullCommandLineUsesNormalLaunch() {
+    const LaunchOptions options = ParseLaunchOptions(nullptr);
+    REQUIRE(!options.smokeTest);
+    REQUIRE(!options.longSmokeTest);
+    REQUIRE(!options.overlaySmokeTest);
+    REQUIRE(!options.forceSettings);
+}
+
+void TestSmokeVariantsPreserveSubstringCompatibility() {
+    const LaunchOptions longOptions = ParseLaunchOptions(L"--smoke-test-60");
+    REQUIRE(longOptions.smokeTest);
+    REQUIRE(longOptions.longSmokeTest);
+    const LaunchOptions overlayOptions =
+        ParseLaunchOptions(L"--smoke-test-overlay --force-settings");
+    REQUIRE(overlayOptions.smokeTest);
+    REQUIRE(overlayOptions.overlaySmokeTest);
+    REQUIRE(overlayOptions.forceSettings);
+    REQUIRE(!ShouldShowStartupSettings(overlayOptions, false, false));
+}
+
+void TestStartupSettingsTruthTable() {
+    LaunchOptions normal{};
+    REQUIRE(ShouldShowStartupSettings(normal, false, false));
+    REQUIRE(!ShouldShowStartupSettings(normal, false, true));
+    REQUIRE(ShouldShowStartupSettings(normal, true, true));
+}
 }
 
 int wmain() {
     TestSmokeTestSkipsStartupSettings();
     TestForceSettingsOverridesSkipPreference();
+    TestNullCommandLineUsesNormalLaunch();
+    TestSmokeVariantsPreserveSubstringCompatibility();
+    TestStartupSettingsTruthTable();
     return 0;
 }

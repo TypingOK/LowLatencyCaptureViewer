@@ -22,12 +22,16 @@ add_executable(LowLatencyCaptureViewer
     src/capture/AudioCaptureCallback.cpp
     src/capture/VideoCaptureCallback.cpp
     src/capture/CaptureGraph.cpp
+    src/capture/CaptureGraphRuntime.cpp
     src/video/LatestVideoFrame.cpp
     src/video/CompressedDecoder.cpp
     src/video/D3D11Renderer.cpp
     src/video/VideoFormats.cpp
     src/ui/WindowSizing.cpp
+    src/ui/SettingsDialog.cpp
+    src/ui/ViewerWindow.cpp
     src/app/Application.cpp
+    src/app/LaunchOptions.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -138,7 +142,7 @@ if (BUILD_TESTING)
     endif()
     add_test(NAME WindowSizingTests COMMAND WindowSizingTests)
 
-    add_executable(ApplicationTests tests/ApplicationTests.cpp src/app/Application.cpp)
+    add_executable(ApplicationTests tests/ApplicationTests.cpp src/app/LaunchOptions.cpp)
     target_include_directories(ApplicationTests PRIVATE src)
     set_target_properties(ApplicationTests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_compile_definitions(ApplicationTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
