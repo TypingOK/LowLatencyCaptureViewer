@@ -5,6 +5,11 @@
 #include <vector>
 #include <cmath>
 int wmain(){
+    if(MapSpectrumMagnitudeForDisplay(0.0f)!=0.0f)return 20;
+    if(MapSpectrumMagnitudeForDisplay(0.0001f)!=0.0f)return 21;
+    const float quiet=MapSpectrumMagnitudeForDisplay(0.001f),normal=MapSpectrumMagnitudeForDisplay(0.1f);
+    if(!(quiet>0.0f&&quiet<normal&&normal<1.0f))return 22;
+    if(MapSpectrumMagnitudeForDisplay(1.0f)!=1.0f)return 23;
     SpectrumSampleTap tap; std::array<float, SpectrumSampleTap::kCapacity> out{};
     tap.SetEnabled(false); int16_t s[]={1,3,5,7,9,11,13,15}; tap.ObserveStereo(s,4); if(tap.TakeLatest(out)!=0)return 1;
     tap.SetEnabled(true); if(tap.TakeLatest(out)!=0)return 2; tap.ObserveStereo(s,4); if(tap.TakeLatest(out)!=1||out[0]<=0)return 3;

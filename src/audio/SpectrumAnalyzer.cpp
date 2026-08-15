@@ -4,6 +4,12 @@
 #include <cmath>
 #include <complex>
 
+float MapSpectrumMagnitudeForDisplay(float magnitude) noexcept {
+    if(!(magnitude>0.0f))return 0.0f;
+    const float db=20.0f*std::log10(magnitude);
+    return std::clamp((db+72.0f)/72.0f,0.0f,1.0f);
+}
+
 void SpectrumSampleTap::SetEnabled(bool enabled) {
     uint64_t state=state_.load(std::memory_order_acquire);
     for (;;) {
@@ -80,7 +86,8 @@ std::array<float, kSpectrumBarCount> CalculateSpectrumBars(std::span<const float
         const size_t first = (std::max)(size_t{1}, static_cast<size_t>(std::ceil(low * n / sampleRate)));
         const size_t last = (std::min)(n / 2, static_cast<size_t>(std::floor(high * n / sampleRate)));
         float energy = 0; size_t bins = 0; for (size_t bin = first; bin <= last; ++bin) { energy += std::abs(fft[bin]); ++bins; }
-        bars[band] = bins ? (std::min)(1.0f, energy * 4.0f / (static_cast<float>(n) * bins)) : 0.0f;
+        const float magnitude=bins ? energy*4.0f/(static_cast<float>(n)*bins):0.0f;
+        bars[band]=MapSpectrumMagnitudeForDisplay(magnitude);
     }
     return bars;
 }

@@ -149,8 +149,7 @@ void Refresh(State &s, HWND h) {
   if (n) {
     auto next = CalculateSpectrumBars(
         std::span<const float>(s.samples.data(), n), kSampleRate);
-    for (size_t i = 0; i < s.bars.size(); ++i)
-      s.bars[i] += (next[i] - s.bars[i]) * .35f;
+    for(size_t i=0;i<s.bars.size();++i){const float rate=next[i]>s.bars[i]?.55f:.16f;s.bars[i]+=(next[i]-s.bars[i])*rate;}
   }
   wchar_t line[1024]{};
   swprintf_s(line, L"연결 상태: %s",
@@ -228,6 +227,7 @@ void Paint(State &s, HWND h, HDC dc) {
   for (size_t i = 0; i < s.bars.size(); ++i) {
     int z = static_cast<int>(
         std::lround(s.bars[i] * (l.spectrumRect.bottom - l.spectrumRect.top)));
+    if(s.bars[i]>0.0f)z=(std::max)(1,z);
     RECT bar{l.spectrumRect.left + static_cast<int>(i) * w + 1,
              l.spectrumRect.bottom - z,
              l.spectrumRect.left + static_cast<int>(i + 1) * w - 1,

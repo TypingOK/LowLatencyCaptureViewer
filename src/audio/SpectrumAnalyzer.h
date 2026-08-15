@@ -21,4 +21,5 @@ private:
     std::atomic<uint32_t> decimationPhase_{0};
 };
 inline constexpr size_t kSpectrumBarCount = 24;
+float MapSpectrumMagnitudeForDisplay(float magnitude) noexcept;
 std::array<float, kSpectrumBarCount> CalculateSpectrumBars(std::span<const float> samples, int sampleRate);
