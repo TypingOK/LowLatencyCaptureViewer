@@ -48,6 +48,31 @@ target_include_directories(LowLatencyCaptureViewer PRIVATE src)
 
 include(CTest)
 
+# The spectrum path was intentionally removed from the minimum-latency audio
+# topology. Fail configuration if its source, runtime type, or callback hook is
+# accidentally reintroduced anywhere in production code.
+set(AUDIO_SPECTRUM_REMOVED_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/audio/SpectrumAnalyzer.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/audio/SpectrumAnalyzer.cpp")
+foreach(removed_file IN LISTS AUDIO_SPECTRUM_REMOVED_FILES)
+    if(EXISTS "${removed_file}")
+        message(FATAL_ERROR "Removed audio spectrum source returned: ${removed_file}")
+    endif()
+endforeach()
+file(GLOB_RECURSE AUDIO_SPECTRUM_BOUNDARY_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+string(CONCAT AUDIO_SPECTRUM_TYPE_TOKEN "Spectrum" "SampleTap")
+string(CONCAT AUDIO_SPECTRUM_CALLBACK_TOKEN "Observe" "Stereo")
+foreach(source_file IN LISTS AUDIO_SPECTRUM_BOUNDARY_SOURCES)
+    file(READ "${source_file}" source_text)
+    if(source_text MATCHES "${AUDIO_SPECTRUM_TYPE_TOKEN}" OR
+       source_text MATCHES "${AUDIO_SPECTRUM_CALLBACK_TOKEN}")
+        message(FATAL_ERROR
+            "Removed audio spectrum runtime path returned: ${source_file}")
+    endif()
+endforeach()
+
 if (BUILD_TESTING)
     add_executable(ApplicationPolicyTests tests/ApplicationPolicyTests.cpp src/app/ApplicationPolicy.cpp)
     target_include_directories(ApplicationPolicyTests PRIVATE src)
