@@ -38,6 +38,7 @@ function Invoke-Checked {
         [scriptblock]$Command
     )
 
+    Write-Host "==> $Description"
     & $Command
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
@@ -49,6 +50,7 @@ if ([string]::IsNullOrWhiteSpace($BuildDirectory)) {
 }
 
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$gitSafeRoot = $repositoryRoot.Replace('\', '/')
 Push-Location $repositoryRoot
 try {
     if (-not $SkipConfigure) {
@@ -62,7 +64,7 @@ try {
     }
 
     Invoke-Checked "Check patch whitespace" {
-        git -c safe.directory=D:/workspace/LowLatencyCaptureViewer diff --check
+        git -c "safe.directory=$gitSafeRoot" diff --check
     }
 }
 finally {
