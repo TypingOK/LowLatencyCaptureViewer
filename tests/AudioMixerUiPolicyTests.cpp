@@ -24,18 +24,39 @@ int wmain() {
     REQUIRE(SpectrumEnabledForWindowState(false));
     REQUIRE(!SpectrumEnabledForWindowState(true));
 
-    const auto collapsed = CalculateAudioMixerLayout(false, 96);
-    REQUIRE(collapsed.clientSize.cx == 600 && collapsed.clientSize.cy == 330);
+    const auto collapsedSize = CalculateAudioMixerSizePolicy(false, 96);
+    REQUIRE(collapsedSize.minimumClient.cx == 720 && collapsedSize.minimumClient.cy == 440);
+    const auto collapsed = CalculateAudioMixerLayout(false, 96, collapsedSize.minimumClient);
     REQUIRE(collapsed.meterRect.bottom <= collapsed.spectrumRect.top);
-    REQUIRE(collapsed.spectrumRect.bottom <= collapsed.clientSize.cy);
+    REQUIRE(collapsed.connectionRect.bottom <= collapsed.inputRect.top);
+    REQUIRE(collapsed.inputRect.bottom <= collapsed.outputRect.top);
+    REQUIRE(collapsed.outputRect.bottom <= collapsed.meterRect.top);
+    REQUIRE(collapsed.clipRect.right <= collapsed.meterRect.right);
+    REQUIRE(collapsed.spectrumRect.bottom <= collapsedSize.minimumClient.cy);
     REQUIRE(IsRectEmpty(&collapsed.diagnosticsRect));
-    const auto expanded = CalculateAudioMixerLayout(true, 144);
-    REQUIRE(expanded.clientSize.cx == 900 && expanded.clientSize.cy == 765);
+    const auto expandedSize = CalculateAudioMixerSizePolicy(true, 144);
+    REQUIRE(expandedSize.minimumClient.cx == 1080 && expandedSize.minimumClient.cy == 900);
+    const auto expanded = CalculateAudioMixerLayout(true, 144, expandedSize.minimumClient);
     REQUIRE(expanded.spectrumRect.bottom <= expanded.diagnosticsRect.top);
-    REQUIRE(expanded.diagnosticsRect.bottom <= expanded.clientSize.cy);
+    REQUIRE(expanded.diagnosticsRect.bottom <= expandedSize.minimumClient.cy);
+    const auto large = CalculateAudioMixerLayout(false, 96, {1000, 700});
+    REQUIRE(large.spectrumRect.right - large.spectrumRect.left >
+            collapsed.spectrumRect.right - collapsed.spectrumRect.left);
+    REQUIRE(large.spectrumRect.bottom - large.spectrumRect.top >
+            collapsed.spectrumRect.bottom - collapsed.spectrumRect.top);
     REQUIRE(IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_TAB));
     REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYUP, VK_TAB));
     REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_RETURN));
+    REQUIRE(ParseAudioGainPercent(L"0") == 0);
+    REQUIRE(ParseAudioGainPercent(L"137") == 137);
+    REQUIRE(ParseAudioGainPercent(L"250") == 200);
+    REQUIRE(ParseAudioGainPercent(L"-5") == 0);
+    REQUIRE(!ParseAudioGainPercent(L""));
+    REQUIRE(!ParseAudioGainPercent(L"12x"));
+    REQUIRE(AdjustAudioGainPercent(100, VK_UP) == 101);
+    REQUIRE(AdjustAudioGainPercent(100, VK_DOWN) == 99);
+    REQUIRE(AdjustAudioGainPercent(195, VK_NEXT) == 185);
+    REQUIRE(AdjustAudioGainPercent(195, VK_PRIOR) == 200);
 
     REQUIRE(PeakMagnitude(0) == 0);
     REQUIRE(PeakMagnitude(-1234) == 1234);

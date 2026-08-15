@@ -2,9 +2,16 @@
 
 #include "app/AppTypes.h"
 #include <windows.h>
+#include <optional>
+#include <string_view>
+
+struct AudioMixerSizePolicy { SIZE minimumClient{}; SIZE defaultClient{}; };
 
 struct AudioMixerLayout {
-    SIZE clientSize{};
+    RECT connectionRect{};
+    RECT inputRect{};
+    RECT outputRect{};
+    RECT clipRect{};
     RECT meterRect{};
     RECT spectrumRect{};
     RECT diagnosticsRect{};
@@ -13,6 +20,8 @@ struct AudioMixerLayout {
 bool ShouldShowAudioOnlyHelp(RunMode mode, int versionSeen,
                              int currentVersion) noexcept;
 bool SpectrumEnabledForWindowState(bool minimized) noexcept;
-AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible,
-                                           UINT dpi) noexcept;
+AudioMixerSizePolicy CalculateAudioMixerSizePolicy(bool diagnosticsVisible, UINT dpi) noexcept;
+AudioMixerLayout CalculateAudioMixerLayout(bool diagnosticsVisible, UINT dpi, SIZE clientSize) noexcept;
+std::optional<int> ParseAudioGainPercent(std::wstring_view text) noexcept;
+int AdjustAudioGainPercent(int current, UINT virtualKey) noexcept;
 bool IsAudioMixerDiagnosticsKey(UINT message, WPARAM key) noexcept;
