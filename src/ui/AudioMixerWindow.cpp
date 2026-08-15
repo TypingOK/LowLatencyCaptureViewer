@@ -1,287 +1,408 @@
 #include "ui/AudioMixerWindow.h"
-
 #include "ui/AudioMixerUiPolicy.h"
 #include "ui/AudioOnlyHelp.h"
-
-#include <commctrl.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <commctrl.h>
 #include <cstdio>
+#include <new>
 #include <span>
 
 namespace {
-
 constexpr wchar_t kClassName[] = L"LowLatencyCaptureViewerAudioMixerClass";
-constexpr UINT_PTR kRefreshTimer = 1;
-constexpr int kHelpVersion = 1;
-enum ControlId : int {
-    kMaster = 1001, kLeft = 1002, kRight = 1003, kMute = 1004,
-    kChannelMode = 1005, kDiagnostics = 1006, kReset = 1007,
-    kHelp = 1008, kSettings = 1009, kExit = 1010, kStatus = 1011,
+constexpr UINT_PTR kTimer = 1;
+constexpr UINT kToggle = WM_APP + 7;
+enum Id : int {
+  kMaster = 1001,
+  kLeft,
+  kRight,
+  kMute,
+  kMode,
+  kDiagnostics,
+  kReset,
+  kHelp,
+  kSettings,
+  kExit,
+  kStatus,
+  kConnection,
+  kClip,
+  kMasterLabel,
+  kLeftLabel,
+  kRightLabel
 };
-
 struct State {
-    AudioMixerRuntime* runtime = nullptr;
-    HWND master = nullptr, left = nullptr, right = nullptr, mute = nullptr;
-    HWND mode = nullptr, status = nullptr;
-    bool diagnosticsVisible = false;
-    bool minimized = false;
-    UINT dpi = USER_DEFAULT_SCREEN_DPI;
-    std::array<float, SpectrumSampleTap::kCapacity> samples{};
-    std::array<float, kSpectrumBarCount> bars{};
+  AudioMixerRuntime *runtime = nullptr;
+  HWND master = nullptr, left = nullptr, right = nullptr, mute = nullptr,
+       mode = nullptr, status = nullptr, connection = nullptr, clip = nullptr;
+  bool diagnostics = false, minimized = false;
+  UINT dpi = 96;
+  HFONT font = nullptr;
+  std::array<float, SpectrumSampleTap::kCapacity> samples{};
+  std::array<float, kSpectrumBarCount> bars{};
 };
-
-int Scale(const State& state, int pixelsAt96Dpi) {
-    return MulDiv(pixelsAt96Dpi, static_cast<int>(state.dpi), USER_DEFAULT_SCREEN_DPI);
+int Sc(const State &s, int v) { return MulDiv(v, static_cast<int>(s.dpi), 96); }
+State *St(HWND h) {
+  return reinterpret_cast<State *>(GetWindowLongPtrW(h, GWLP_USERDATA));
 }
-
-State* WindowState(HWND hwnd) {
-    return reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+void Enable(State &s, bool on) {
+  s.runtime->spectrumTap.SetEnabled(on);
+  s.runtime->meters.enabled.store(on, std::memory_order_release);
+  if (!on) {
+    s.runtime->meters.leftPeak.store(0);
+    s.runtime->meters.rightPeak.store(0);
+  }
 }
-
-void SetMixerEnabled(State& state, bool enabled) {
-    state.runtime->spectrumTap.SetEnabled(enabled);
-    state.runtime->meters.enabled.store(enabled, std::memory_order_release);
-    if (!enabled) {
-        state.runtime->meters.leftPeak.store(0, std::memory_order_relaxed);
-        state.runtime->meters.rightPeak.store(0, std::memory_order_relaxed);
+void Apply(State &s) {
+  auto v = s.runtime->controls.Load();
+  v.masterPercent = static_cast<int>(SendMessageW(s.master, TBM_GETPOS, 0, 0));
+  v.leftPercent = static_cast<int>(SendMessageW(s.left, TBM_GETPOS, 0, 0));
+  v.rightPercent = static_cast<int>(SendMessageW(s.right, TBM_GETPOS, 0, 0));
+  v.muted = SendMessageW(s.mute, BM_GETCHECK, 0, 0) == BST_CHECKED;
+  v.channelMode = static_cast<AudioChannelMode>((std::clamp)(
+      static_cast<int>(SendMessageW(s.mode, CB_GETCURSEL, 0, 0)), 0, 4));
+  s.runtime->settings.volumePercent = v.masterPercent;
+  s.runtime->settings.leftVolumePercent = v.leftPercent;
+  s.runtime->settings.rightVolumePercent = v.rightPercent;
+  s.runtime->settings.audioMuted = v.muted;
+  s.runtime->settings.channelMode = v.channelMode;
+  s.runtime->controls.Set(v);
+}
+void Font(State &s, HWND h) {
+  if (s.font)
+    DeleteObject(s.font);
+  NONCLIENTMETRICSW n{sizeof(n)};
+  SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(n), &n, 0, s.dpi);
+  s.font = CreateFontIndirectW(&n.lfMessageFont);
+  EnumChildWindows(
+      h,
+      [](HWND c, LPARAM f) {
+        SendMessageW(c, WM_SETFONT, f, TRUE);
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(s.font));
+}
+void Layout(State &s, HWND h) {
+  auto mv = [&](int id, int x, int y, int w, int z) {
+    if (HWND c = GetDlgItem(h, id))
+      MoveWindow(c, Sc(s, x), Sc(s, y), Sc(s, w), Sc(s, z), TRUE);
+  };
+  mv(kMasterLabel, 18, 18, 75, 22);
+  mv(kLeftLabel, 18, 52, 75, 22);
+  mv(kRightLabel, 18, 86, 75, 22);
+  mv(kMaster, 95, 14, 250, 30);
+  mv(kLeft, 95, 48, 250, 30);
+  mv(kRight, 95, 82, 250, 30);
+  mv(kMute, 360, 18, 100, 24);
+  mv(kMode, 360, 52, 150, 150);
+  mv(kDiagnostics, 360, 88, 90, 26);
+  mv(kReset, 455, 88, 90, 26);
+  mv(kHelp, 360, 122, 70, 26);
+  mv(kSettings, 435, 122, 70, 26);
+  mv(kExit, 510, 122, 70, 26);
+  mv(kConnection, 18, 150, 564, 20);
+  mv(kClip, 430, 195, 150, 20);
+  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+  MoveWindow(s.status, l.diagnosticsRect.left, l.diagnosticsRect.top,
+             l.diagnosticsRect.right - l.diagnosticsRect.left,
+             l.diagnosticsRect.bottom - l.diagnosticsRect.top, TRUE);
+  ShowWindow(s.status, s.diagnostics ? SW_SHOW : SW_HIDE);
+}
+void Resize(State &s, HWND h) {
+  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+  RECT r{0, 0, l.clientSize.cx, l.clientSize.cy};
+  AdjustWindowRectExForDpi(
+      &r, static_cast<DWORD>(GetWindowLongPtrW(h, GWL_STYLE)), FALSE,
+      static_cast<DWORD>(GetWindowLongPtrW(h, GWL_EXSTYLE)), s.dpi);
+  SetWindowPos(h, nullptr, 0, 0, r.right - r.left, r.bottom - r.top,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  Layout(s, h);
+}
+void Refresh(State &s, HWND h) {
+  if (s.minimized)
+    return;
+  size_t n = s.runtime->spectrumTap.TakeLatest(s.samples);
+  if (n) {
+    auto next = CalculateSpectrumBars(
+        std::span<const float>(s.samples.data(), n), kSampleRate);
+    for (size_t i = 0; i < s.bars.size(); ++i)
+      s.bars[i] += (next[i] - s.bars[i]) * .35f;
+  }
+  wchar_t line[512]{};
+  swprintf_s(line, L"연결 상태: %s · 입력: %s   →   출력: %s",
+             s.runtime->running.load(std::memory_order_relaxed)
+                 ? L"실행 중"
+                 : L"중지됨",
+             s.runtime->captureAudioName.empty()
+                 ? L"선택 오디오 입력"
+                 : s.runtime->captureAudioName.c_str(),
+             s.runtime->outputName.empty() ? L"Windows 기본 장치"
+                                           : s.runtime->outputName.c_str());
+  SetWindowTextW(s.connection, line);
+  auto clipped = s.runtime->clippedFrames.load(std::memory_order_relaxed);
+  swprintf_s(line, L"클리핑: %llu", static_cast<unsigned long long>(clipped));
+  SetWindowTextW(s.clip, line);
+  if (s.diagnostics) {
+    auto q = s.runtime->latencyStats.Snapshot();
+    swprintf_s(line,
+               L"패킷 %u frames / %.2f ms · ring %u · resampler %u · padding "
+               L"%u/%u\r\n앱 내부 추정 지연: current %.2f ms · min %.2f · max "
+               L"%.2f · avg %.2f · recent %.2f\r\nunderrun %llu · overrun %llu "
+               L"· late %llu · drift %+d ppm",
+               s.runtime->capturePacketFrames.load(),
+               s.runtime->captureIntervalUs.load() / 1000.,
+               s.runtime->ringFrames.load(), s.runtime->resamplerFrames.load(),
+               s.runtime->wasapiPaddingFrames.load(),
+               s.runtime->actualBufferFrames.load(), q.currentUs / 1000.,
+               q.minimumUs / 1000., q.maximumUs / 1000., q.averageUs / 1000.,
+               q.recentAverageUs / 1000.,
+               static_cast<unsigned long long>(s.runtime->underruns.load()),
+               static_cast<unsigned long long>(s.runtime->overruns.load()),
+               static_cast<unsigned long long>(s.runtime->latePackets.load()),
+               s.runtime->resamplePpm.load());
+    SetWindowTextW(s.status, line);
+  }
+  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+  InvalidateRect(h, &l.meterRect, FALSE);
+  InvalidateRect(h, &l.spectrumRect, FALSE);
+}
+void Paint(State &s, HDC dc) {
+  auto l = CalculateAudioMixerLayout(s.diagnostics, s.dpi);
+  SetBkMode(dc, TRANSPARENT);
+  SetTextColor(dc, RGB(235, 235, 235));
+  uint16_t p[2] = {s.runtime->meters.leftPeak.load(),
+                   s.runtime->meters.rightPeak.load()};
+  for (int i = 0; i < 2; ++i) {
+    int y = l.meterRect.top + Sc(s, i * 21);
+    RECT label{l.meterRect.left, y, l.meterRect.left + Sc(s, 20),
+               y + Sc(s, 16)};
+    DrawTextW(dc, i ? L"R" : L"L", -1, &label, DT_LEFT);
+    RECT track{l.meterRect.left + Sc(s, 22), y, l.meterRect.right,
+               y + Sc(s, 14)};
+    FrameRect(dc, &track,
+              reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    RECT fill = track;
+    fill.right = fill.left + MulDiv(track.right - track.left, p[i], 32768);
+    HBRUSH b =
+        CreateSolidBrush(p[i] > 32000 ? RGB(230, 60, 45) : RGB(45, 185, 110));
+    FillRect(dc, &fill, b);
+    DeleteObject(b);
+  }
+  int w = (l.spectrumRect.right - l.spectrumRect.left) /
+          static_cast<int>(kSpectrumBarCount);
+  HBRUSH b = CreateSolidBrush(RGB(45, 185, 110));
+  for (size_t i = 0; i < s.bars.size(); ++i) {
+    int z = static_cast<int>(
+        std::lround(s.bars[i] * (l.spectrumRect.bottom - l.spectrumRect.top)));
+    RECT bar{l.spectrumRect.left + static_cast<int>(i) * w + 1,
+             l.spectrumRect.bottom - z,
+             l.spectrumRect.left + static_cast<int>(i + 1) * w - 1,
+             l.spectrumRect.bottom};
+    FillRect(dc, &bar, b);
+  }
+  DeleteObject(b);
+  FrameRect(dc, &l.spectrumRect,
+            reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+}
+LRESULT CALLBACK Child(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR,
+                       DWORD_PTR) {
+  if (IsAudioMixerDiagnosticsKey(m, w)) {
+    SendMessageW(GetParent(h), kToggle, 0, 0);
+    return 0;
+  }
+  return DefSubclassProc(h, m, w, l);
+}
+LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  State *s = St(h);
+  if (m == WM_NCCREATE) {
+    auto *c = reinterpret_cast<CREATESTRUCTW *>(l);
+    s = new (std::nothrow) State{};
+    if (!s)
+      return FALSE;
+    s->runtime = static_cast<AudioMixerRuntime *>(c->lpCreateParams);
+    SetLastError(0);
+    if (!SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s)) &&
+        GetLastError()) {
+      delete s;
+      return FALSE;
     }
-}
-
-void ApplyControls(State& state) {
-    auto snapshot = state.runtime->controls.Load();
-    snapshot.masterPercent = static_cast<int>(SendMessageW(state.master, TBM_GETPOS, 0, 0));
-    snapshot.leftPercent = static_cast<int>(SendMessageW(state.left, TBM_GETPOS, 0, 0));
-    snapshot.rightPercent = static_cast<int>(SendMessageW(state.right, TBM_GETPOS, 0, 0));
-    snapshot.muted = SendMessageW(state.mute, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const int selected = static_cast<int>(SendMessageW(state.mode, CB_GETCURSEL, 0, 0));
-    snapshot.channelMode = static_cast<AudioChannelMode>((std::clamp)(selected, 0, 4));
-    state.runtime->settings.volumePercent = snapshot.masterPercent;
-    state.runtime->settings.leftVolumePercent = snapshot.leftPercent;
-    state.runtime->settings.rightVolumePercent = snapshot.rightPercent;
-    state.runtime->settings.audioMuted = snapshot.muted;
-    state.runtime->settings.channelMode = snapshot.channelMode;
-    state.runtime->controls.Set(snapshot);
-}
-
-void Refresh(State& state, HWND hwnd) {
-    if (!state.minimized) {
-        const size_t count = state.runtime->spectrumTap.TakeLatest(state.samples);
-        if (count) {
-            const auto next = CalculateSpectrumBars(
-                std::span<const float>(state.samples.data(), count), kSampleRate);
-            for (size_t index = 0; index < state.bars.size(); ++index)
-                state.bars[index] += (next[index] - state.bars[index]) * 0.35f;
-        }
+  }
+  switch (m) {
+  case WM_CREATE: {
+    s->dpi = GetDpiForWindow(h);
+    HINSTANCE inst = reinterpret_cast<LPCREATESTRUCTW>(l)->hInstance;
+    auto make = [&](LPCWSTR cls, LPCWSTR txt, DWORD style, int id) {
+      HWND c = CreateWindowExW(
+          0, cls, txt, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, h,
+          reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst, nullptr);
+      if (c)
+        SetWindowSubclass(c, Child, 1, 0);
+      return c;
+    };
+    make(L"STATIC", L"전체", 0, kMasterLabel);
+    make(L"STATIC", L"왼쪽", 0, kLeftLabel);
+    make(L"STATIC", L"오른쪽", 0, kRightLabel);
+    auto slider = [&](int id, int value) {
+      HWND c = make(TRACKBAR_CLASSW, nullptr, TBS_AUTOTICKS | WS_TABSTOP, id);
+      SendMessageW(c, TBM_SETRANGE, TRUE, MAKELPARAM(0, 200));
+      SendMessageW(c, TBM_SETPOS, TRUE, value);
+      return c;
+    };
+    s->master = slider(kMaster, s->runtime->settings.volumePercent);
+    s->left = slider(kLeft, s->runtime->settings.leftVolumePercent);
+    s->right = slider(kRight, s->runtime->settings.rightVolumePercent);
+    s->mute = make(L"BUTTON", L"음소거", BS_AUTOCHECKBOX | WS_TABSTOP, kMute);
+    SendMessageW(s->mute, BM_SETCHECK,
+                 s->runtime->settings.audioMuted ? BST_CHECKED : BST_UNCHECKED,
+                 0);
+    s->mode = make(L"COMBOBOX", nullptr, CBS_DROPDOWNLIST | WS_TABSTOP, kMode);
+    for (auto *item :
+         {L"Stereo", L"Mono", L"Left to Both", L"Right to Both", L"Swap"})
+      SendMessageW(s->mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+    SendMessageW(s->mode, CB_SETCURSEL,
+                 static_cast<int>(s->runtime->settings.channelMode), 0);
+    make(L"BUTTON", L"Tab: 진단", WS_TABSTOP, kDiagnostics);
+    make(L"BUTTON", L"통계 초기화", WS_TABSTOP, kReset);
+    make(L"BUTTON", L"도움말", WS_TABSTOP, kHelp);
+    make(L"BUTTON", L"설정", WS_TABSTOP, kSettings);
+    make(L"BUTTON", L"종료", WS_TABSTOP, kExit);
+    s->connection = make(L"STATIC", L"연결 준비 중", SS_LEFT, kConnection);
+    s->clip = make(L"STATIC", L"클리핑: 0", SS_RIGHT, kClip);
+    s->status = make(L"STATIC", L"", SS_LEFT, kStatus);
+    Font(*s, h);
+    Layout(*s, h);
+    Enable(*s, true);
+    SetTimer(h, kTimer, 50, nullptr);
+    return 0;
+  }
+  case WM_TIMER:
+    if (s && w == kTimer)
+      Refresh(*s, h);
+    return 0;
+  case WM_HSCROLL:
+    if (s)
+      Apply(*s);
+    return 0;
+  case kToggle:
+    SendMessageW(h, WM_COMMAND, kDiagnostics, 0);
+    return 0;
+  case WM_COMMAND:
+    if (!s)
+      break;
+    switch (LOWORD(w)) {
+    case kMute:
+    case kMode:
+      Apply(*s);
+      return 0;
+    case kDiagnostics:
+      s->diagnostics = !s->diagnostics;
+      Resize(*s, h);
+      return 0;
+    case kReset:
+      s->runtime->latencyStats.RequestReset(GetTickCount64(), 2000);
+      return 0;
+    case kHelp:
+      ShowAudioOnlyHelp(GetModuleHandleW(nullptr), h, 1,
+                        s->runtime->settings.audioOnlyHelpVersionSeen);
+      return 0;
+    case kSettings:
+      s->runtime->restartToSettings.store(true, std::memory_order_release);
+      return 0;
+    case kExit:
+      DestroyWindow(h);
+      return 0;
     }
-    const auto latency = state.runtime->latencyStats.Snapshot();
-    wchar_t text[1024]{};
-    swprintf_s(text,
-        L"입력: %s\r\n출력: %s\r\n"
-        L"L/R peak: %u / %u   clipped: %llu\r\n"
-        L"Tab: 실시간 진단%s\r\n"
-        L"패킷 %u frames / %.2f ms · ring %u · resampler %u · padding %u/%u\r\n"
-        L"앱 내부 추정 지연: current %.2f ms · min %.2f · max %.2f · avg %.2f · recent %.2f\r\n"
-        L"underrun %llu · overrun %llu · late %llu · drift %+d ppm",
-        state.runtime->captureAudioName.empty() ? L"선택 오디오 입력" : state.runtime->captureAudioName.c_str(),
-        state.runtime->outputName.empty() ? L"Windows 기본 장치" : state.runtime->outputName.c_str(),
-        state.runtime->meters.leftPeak.load(std::memory_order_relaxed),
-        state.runtime->meters.rightPeak.load(std::memory_order_relaxed),
-        static_cast<unsigned long long>(state.runtime->clippedFrames.load(std::memory_order_relaxed)),
-        state.diagnosticsVisible ? L" (표시 중)" : L"",
-        state.runtime->capturePacketFrames.load(std::memory_order_relaxed),
-        state.runtime->captureIntervalUs.load(std::memory_order_relaxed) / 1000.0,
-        state.runtime->ringFrames.load(std::memory_order_relaxed),
-        state.runtime->resamplerFrames.load(std::memory_order_relaxed),
-        state.runtime->wasapiPaddingFrames.load(std::memory_order_relaxed),
-        state.runtime->actualBufferFrames.load(std::memory_order_relaxed),
-        latency.currentUs / 1000.0, latency.minimumUs / 1000.0,
-        latency.maximumUs / 1000.0, latency.averageUs / 1000.0,
-        latency.recentAverageUs / 1000.0,
-        static_cast<unsigned long long>(state.runtime->underruns.load(std::memory_order_relaxed)),
-        static_cast<unsigned long long>(state.runtime->overruns.load(std::memory_order_relaxed)),
-        static_cast<unsigned long long>(state.runtime->latePackets.load(std::memory_order_relaxed)),
-        state.runtime->resamplePpm.load(std::memory_order_relaxed));
-    SetWindowTextW(state.status, text);
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-void PaintSpectrum(State& state, HDC dc, const RECT& client) {
-    const int left = 18, right = client.right - 18, top = state.diagnosticsVisible ? 345 : 215;
-    const int bottom = top + 90;
-    const int width = (right - left) / static_cast<int>(kSpectrumBarCount);
-    HBRUSH brush = CreateSolidBrush(RGB(45, 185, 110));
-    for (size_t index = 0; index < state.bars.size(); ++index) {
-        const int height = static_cast<int>(std::lround(state.bars[index] * (bottom - top)));
-        RECT bar{left + static_cast<int>(index) * width + 1, bottom - height,
-                 left + static_cast<int>(index + 1) * width - 1, bottom};
-        FillRect(dc, &bar, brush);
+    break;
+  case WM_SIZE:
+    if (s) {
+      bool min = w == SIZE_MINIMIZED;
+      if (s->minimized != min) {
+        s->minimized = min;
+        Enable(*s, SpectrumEnabledForWindowState(min));
+      }
     }
-    DeleteObject(brush);
-    const RECT border{left, top, right, bottom};
-    FrameRect(dc, &border, reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
-}
-
-LRESULT CALLBACK MixerProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    State* state = WindowState(hwnd);
-    if (message == WM_NCCREATE) {
-        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        state = new State{};
-        state->runtime = static_cast<AudioMixerRuntime*>(create->lpCreateParams);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+    return 0;
+  case WM_DPICHANGED:
+    if (s) {
+      s->dpi = HIWORD(w);
+      const RECT *r = reinterpret_cast<const RECT *>(l);
+      SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left,
+                   r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+      Font(*s, h);
+      Resize(*s, h);
     }
-    switch (message) {
-    case WM_CREATE: {
-        const HINSTANCE instance = reinterpret_cast<LPCREATESTRUCTW>(lParam)->hInstance;
-        state->dpi = GetDpiForWindow(hwnd);
-        auto label = [&](const wchar_t* text, int x, int y, int width = 90) {
-            CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE,
-                            Scale(*state, x), Scale(*state, y), Scale(*state, width),
-                            Scale(*state, 22), hwnd, nullptr, instance, nullptr);
-        };
-        auto slider = [&](int id, int x, int y, int value) {
-            HWND control = CreateWindowExW(0, TRACKBAR_CLASSW, nullptr,
-                WS_CHILD | WS_VISIBLE | TBS_AUTOTICKS | WS_TABSTOP,
-                Scale(*state, x), Scale(*state, y), Scale(*state, 250), Scale(*state, 30),
-                hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
-            SendMessageW(control, TBM_SETRANGE, TRUE, MAKELPARAM(0, 200));
-            SendMessageW(control, TBM_SETPOS, TRUE, value);
-            return control;
-        };
-        label(L"전체", 18, 18); state->master = slider(kMaster, 95, 14, state->runtime->settings.volumePercent);
-        label(L"왼쪽", 18, 52); state->left = slider(kLeft, 95, 48, state->runtime->settings.leftVolumePercent);
-        label(L"오른쪽", 18, 86); state->right = slider(kRight, 95, 82, state->runtime->settings.rightVolumePercent);
-        state->mute = CreateWindowExW(0, L"BUTTON", L"음소거", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            Scale(*state, 360), Scale(*state, 18), Scale(*state, 100), Scale(*state, 24), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMute)), instance, nullptr);
-        SendMessageW(state->mute, BM_SETCHECK, state->runtime->settings.audioMuted ? BST_CHECKED : BST_UNCHECKED, 0);
-        state->mode = CreateWindowExW(0, L"COMBOBOX", nullptr, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            Scale(*state, 360), Scale(*state, 52), Scale(*state, 150), Scale(*state, 150), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kChannelMode)), instance, nullptr);
-        for (const wchar_t* item : {L"Stereo", L"Mono", L"Left to Both", L"Right to Both", L"Swap"})
-            SendMessageW(state->mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
-        SendMessageW(state->mode, CB_SETCURSEL, static_cast<int>(state->runtime->settings.channelMode), 0);
-        CreateWindowExW(0, L"BUTTON", L"Tab: 진단", WS_CHILD | WS_VISIBLE,
-            Scale(*state, 360), Scale(*state, 88), Scale(*state, 90), Scale(*state, 26), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kDiagnostics)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"통계 초기화", WS_CHILD | WS_VISIBLE,
-            Scale(*state, 455), Scale(*state, 88), Scale(*state, 90), Scale(*state, 26), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kReset)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"도움말", WS_CHILD | WS_VISIBLE,
-            Scale(*state, 360), Scale(*state, 122), Scale(*state, 70), Scale(*state, 26), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kHelp)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"설정", WS_CHILD | WS_VISIBLE,
-            Scale(*state, 435), Scale(*state, 122), Scale(*state, 70), Scale(*state, 26), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSettings)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"종료", WS_CHILD | WS_VISIBLE,
-            Scale(*state, 510), Scale(*state, 122), Scale(*state, 70), Scale(*state, 26), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kExit)), instance, nullptr);
-        state->status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT,
-            Scale(*state, 18), Scale(*state, 315), Scale(*state, 560), Scale(*state, 150), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kStatus)), instance, nullptr);
-        SetMixerEnabled(*state, true);
-        SetTimer(hwnd, kRefreshTimer, 50, nullptr);
-        return 0;
+    return 0;
+  case WM_KEYDOWN:
+    if (s && IsAudioMixerDiagnosticsKey(m, w)) {
+      SendMessageW(h, kToggle, 0, 0);
+      return 0;
     }
-    case WM_TIMER:
-        if (wParam == kRefreshTimer) Refresh(*state, hwnd);
-        return 0;
-    case WM_HSCROLL:
-        if (state) ApplyControls(*state);
-        return 0;
-    case WM_COMMAND:
-        if (!state) break;
-        switch (LOWORD(wParam)) {
-        case kMute:
-            if (HIWORD(wParam) == BN_CLICKED) ApplyControls(*state);
-            return 0;
-        case kChannelMode:
-            if (HIWORD(wParam) == CBN_SELCHANGE) ApplyControls(*state);
-            return 0;
-        case kDiagnostics:
-            state->diagnosticsVisible = !state->diagnosticsVisible;
-            ShowWindow(state->status, state->diagnosticsVisible ? SW_SHOW : SW_HIDE);
-            SetWindowPos(hwnd, nullptr, 0, 0, Scale(*state, 610), Scale(*state, state->diagnosticsVisible ? 510 : 315),
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-            return 0;
-        case kReset:
-            state->runtime->latencyStats.RequestReset(GetTickCount64(), 2000);
-            return 0;
-        case kHelp:
-            ShowAudioOnlyHelp(GetModuleHandleW(nullptr), hwnd, kHelpVersion,
-                              state->runtime->settings.audioOnlyHelpVersionSeen);
-            return 0;
-        case kSettings:
-            state->runtime->restartToSettings.store(true, std::memory_order_release);
-            return 0;
-        case kExit:
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        break;
-    case WM_SIZE:
-        if (state) {
-            const bool minimized = wParam == SIZE_MINIMIZED;
-            if (state->minimized != minimized) {
-                state->minimized = minimized;
-                SetMixerEnabled(*state, SpectrumEnabledForWindowState(minimized));
-            }
-        }
-        return 0;
-    case WM_DPICHANGED:
-        if (state) {
-            const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
-            SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                         suggested->right - suggested->left,
-                         suggested->bottom - suggested->top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        return 0;
-    case WM_KEYDOWN:
-        if (state && wParam == VK_TAB) {
-            SendMessageW(hwnd, WM_COMMAND, kDiagnostics, 0);
-            return 0;
-        }
-        break;
-    case WM_PAINT:
-        if (state) {
-            PAINTSTRUCT paint{};
-            HDC dc = BeginPaint(hwnd, &paint);
-            RECT client{}; GetClientRect(hwnd, &client);
-            PaintSpectrum(*state, dc, client);
-            EndPaint(hwnd, &paint);
-            return 0;
-        }
-        break;
-    case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
-    case WM_DESTROY:
-        if (state) {
-            KillTimer(hwnd, kRefreshTimer);
-            SetMixerEnabled(*state, false);
-        }
-        return 0;
-    case WM_NCDESTROY:
-        delete state;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        return 0;
+    break;
+  case WM_CTLCOLORSTATIC: {
+    HDC dc = reinterpret_cast<HDC>(w);
+    const bool clipping = s && reinterpret_cast<HWND>(l) == s->clip &&
+                          s->runtime->clippedFrames.load(
+                              std::memory_order_relaxed) > 0;
+    SetTextColor(dc, clipping ? RGB(255, 90, 70) : RGB(235, 235, 235));
+    SetBkMode(dc, TRANSPARENT);
+    return reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
+  }
+  case WM_PAINT:
+    if (s) {
+      PAINTSTRUCT p{};
+      HDC dc = BeginPaint(h, &p);
+      Paint(*s, dc);
+      EndPaint(h, &p);
+      return 0;
     }
-    return DefWindowProcW(hwnd, message, wParam, lParam);
+    break;
+  case WM_CLOSE:
+    DestroyWindow(h);
+    return 0;
+  case WM_DESTROY:
+    if (s) {
+      KillTimer(h, kTimer);
+      Enable(*s, false);
+    }
+    return 0;
+  case WM_NCDESTROY:
+    if (s) {
+      if (s->font)
+        DeleteObject(s->font);
+      delete s;
+      SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+    }
+    return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
 }
-
-}  // namespace
-
-HWND CreateAudioMixerWindow(HINSTANCE instance, AudioMixerRuntime& runtime) {
-    WNDCLASSW windowClass{};
-    windowClass.lpfnWndProc = MixerProc;
-    windowClass.hInstance = instance;
-    windowClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    windowClass.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    windowClass.lpszClassName = kClassName;
-    RegisterClassW(&windowClass);
-    const UINT dpi = GetDpiForSystem();
-    HWND window = CreateWindowExW(0, kClassName, L"Low Latency Capture Viewer - Audio Mixer",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(610, dpi, USER_DEFAULT_SCREEN_DPI),
-        MulDiv(315, dpi, USER_DEFAULT_SCREEN_DPI), nullptr, nullptr, instance, &runtime);
-    if (window) { ShowWindow(window, SW_SHOW); UpdateWindow(window); }
-    return window;
+} // namespace
+HWND CreateAudioMixerWindow(HINSTANCE i, AudioMixerRuntime &r) {
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = Proc;
+  wc.hInstance = i;
+  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+  wc.lpszClassName = kClassName;
+  if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+    return nullptr;
+  UINT dpi = GetDpiForSystem();
+  auto l = CalculateAudioMixerLayout(false, dpi);
+  RECT q{0, 0, l.clientSize.cx, l.clientSize.cy};
+  DWORD style =
+      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
+  AdjustWindowRectExForDpi(&q, style, FALSE, 0, dpi);
+  HWND w = CreateWindowExW(0, kClassName,
+                           L"Low Latency Capture Viewer - Audio Mixer", style,
+                           CW_USEDEFAULT, CW_USEDEFAULT, q.right - q.left,
+                           q.bottom - q.top, nullptr, nullptr, i, &r);
+  if (w) {
+    ShowWindow(w, SW_SHOW);
+    UpdateWindow(w);
+  }
+  return w;
 }
-
-void DestroyAudioMixerWindow(HWND window) noexcept {
-    if (window && IsWindow(window)) DestroyWindow(window);
+void DestroyAudioMixerWindow(HWND w) noexcept {
+  if (w && IsWindow(w))
+    DestroyWindow(w);
 }

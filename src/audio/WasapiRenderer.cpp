@@ -357,8 +357,7 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
             const double targetVolumeGain = TargetVolumeGain(mixControls);
             const bool metersEnabled =
                 context_.meters.enabled.load(std::memory_order_relaxed);
-            uint16_t leftPeak = 0;
-            uint16_t rightPeak = 0;
+            StereoPeaks peaks{};
             uint64_t clipped = 0;
             const bool processPcm = currentVolumeGain != 1.0 ||
                 targetVolumeGain != 1.0 || channelMix;
@@ -384,21 +383,16 @@ bool WasapiRenderer::RunWasapi(bool reinitializingEndpoint) {
                         clipped += frameClipped ? 1 : 0;
                     }
                     if (metersEnabled) {
-                        leftPeak = (std::max)(leftPeak, PeakMagnitude(temp[index]));
-                        rightPeak = (std::max)(rightPeak, PeakMagnitude(temp[index + 1]));
+                        AccumulateStereoPeaks(peaks, temp[index], temp[index + 1]);
                     }
                 }
             } else if (got && metersEnabled) {
-                for (size_t frame = 0; frame < got; ++frame) {
-                    const size_t index = frame * kChannels;
-                    leftPeak = (std::max)(leftPeak, PeakMagnitude(temp[index]));
-                    rightPeak = (std::max)(rightPeak, PeakMagnitude(temp[index + 1]));
-                }
+                peaks = MeasureStereoPeaks(temp.data(), got, true);
             }
             if (clipped) context_.clippedFrames.fetch_add(clipped, std::memory_order_relaxed);
             if (metersEnabled) {
-                context_.meters.leftPeak.store(leftPeak, std::memory_order_relaxed);
-                context_.meters.rightPeak.store(rightPeak, std::memory_order_relaxed);
+                context_.meters.leftPeak.store(peaks.left, std::memory_order_relaxed);
+                context_.meters.rightPeak.store(peaks.right, std::memory_order_relaxed);
             }
             currentVolumeGain = targetVolumeGain;
             if (got) memcpy(out, temp.data(), got * wf.nBlockAlign);

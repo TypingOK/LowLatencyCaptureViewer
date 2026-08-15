@@ -1,4 +1,5 @@
 #include "audio/AudioMixer.h"
+#include "audio/AudioMeterState.h"
 #include <cstdlib>
 void Require(bool value) { if (!value) std::abort(); }
 int wmain() {
@@ -18,5 +19,10 @@ int wmain() {
     Require(RequiresChannelMix({100,200,100,AudioChannelMode::Stereo,false}));
     const auto masterOnly = MixStereoFrame(20000, -20000, {200,100,100,AudioChannelMode::Stereo,false}, 2.0);
     Require(masterOnly.left == 32767 && masterOnly.right == -32768 && masterOnly.clipped);
+    const int16_t asymmetric[] = {100, -900, -1200, 300, INT16_MIN, 7};
+    const auto peaks = MeasureStereoPeaks(asymmetric, 3, true);
+    Require(peaks.left == 32768 && peaks.right == 900);
+    const auto disabled = MeasureStereoPeaks(asymmetric, 3, false);
+    Require(disabled.left == 0 && disabled.right == 0);
     return 0;
 }

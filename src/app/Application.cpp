@@ -47,6 +47,17 @@ private:
 };
 
 int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
+    const std::wstring smokeLogPath =
+        AppDirectory() + L"\\audio-mixer-smoke-test.log";
+    FILE* smokeLog = nullptr;
+    _wfopen_s(&smokeLog, smokeLogPath.c_str(), L"w");
+    if (!smokeLog) return 1;
+    {
+        fwprintf(smokeLog, L"mode=audio-mixer-ui-only\n");
+        fwprintf(smokeLog, L"capture-graph=not-created\nvideo-pin=not-created\n");
+        fwprintf(smokeLog, L"d3d11=not-created\nswapchain=not-created\n");
+        fflush(smokeLog);
+    }
     runtime.capture.settings.runMode = RunMode::AudioOnly;
     runtime.capture.settings.audioOnlyHelpVersionSeen = 1;
     runtime.audioMixControls.Set({100, 100, 100, AudioChannelMode::Stereo, false});
@@ -63,6 +74,7 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
     HWND window = CreateAudioMixerWindow(instance, mixer);
     if (!window) return 1;
     const uint64_t start = GetTickCount64();
+    runtime.audioLatencyStats.RequestReset(start, 0);
     MSG message{};
     while (runtime.capture.running.load(std::memory_order_acquire) &&
            IsWindow(window) && GetTickCount64() - start < 10'000) {
@@ -81,9 +93,28 @@ int RunAudioMixerSmoke(HINSTANCE instance, ApplicationRuntime& runtime) {
         runtime.audioWasapiPaddingFrames.store(240, std::memory_order_relaxed);
         runtime.audioActualBufferFrames.store(480, std::memory_order_relaxed);
         runtime.audioResamplePpm.store(static_cast<int>((elapsed / 100) % 20) - 10, std::memory_order_relaxed);
+        runtime.audioMeters.leftPeak.store(static_cast<uint16_t>(8000 + elapsed % 16000), std::memory_order_relaxed);
+        runtime.audioMeters.rightPeak.store(static_cast<uint16_t>(4000 + elapsed % 12000), std::memory_order_relaxed);
+        runtime.audioClippedFrames.store(elapsed / 1000, std::memory_order_relaxed);
+        runtime.audioLatencyStats.Observe(runtime.audioRingFrames.load(), 0, 240, GetTickCount64());
+        const int16_t phase = static_cast<int16_t>(elapsed % 16000);
+        const int16_t stereo[] = {phase, static_cast<int16_t>(-phase),
+                                  static_cast<int16_t>(phase / 2),
+                                  static_cast<int16_t>(-phase / 2)};
+        runtime.spectrumTap.ObserveStereo(stereo, 2);
+        if (runtime.restartToSettings.exchange(false, std::memory_order_acq_rel)) {
+            fwprintf(smokeLog, L"settings-request=observed\n");
+            break;
+        }
         Sleep(10);
     }
     DestroyAudioMixerWindow(window);
+    {
+        fwprintf(smokeLog, L"synthetic-spectrum=observed\nsynthetic-meters=observed\n");
+        fwprintf(smokeLog, L"synthetic-latency-samples=%llu\nresult=success\n",
+                 static_cast<unsigned long long>(runtime.audioLatencyStats.Snapshot().samples));
+        fclose(smokeLog);
+    }
     return 0;
 }
 }

@@ -24,6 +24,19 @@ int wmain() {
     REQUIRE(SpectrumEnabledForWindowState(false));
     REQUIRE(!SpectrumEnabledForWindowState(true));
 
+    const auto collapsed = CalculateAudioMixerLayout(false, 96);
+    REQUIRE(collapsed.clientSize.cx == 600 && collapsed.clientSize.cy == 330);
+    REQUIRE(collapsed.meterRect.bottom <= collapsed.spectrumRect.top);
+    REQUIRE(collapsed.spectrumRect.bottom <= collapsed.clientSize.cy);
+    REQUIRE(IsRectEmpty(&collapsed.diagnosticsRect));
+    const auto expanded = CalculateAudioMixerLayout(true, 144);
+    REQUIRE(expanded.clientSize.cx == 900 && expanded.clientSize.cy == 765);
+    REQUIRE(expanded.spectrumRect.bottom <= expanded.diagnosticsRect.top);
+    REQUIRE(expanded.diagnosticsRect.bottom <= expanded.clientSize.cy);
+    REQUIRE(IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_TAB));
+    REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYUP, VK_TAB));
+    REQUIRE(!IsAudioMixerDiagnosticsKey(WM_KEYDOWN, VK_RETURN));
+
     REQUIRE(PeakMagnitude(0) == 0);
     REQUIRE(PeakMagnitude(-1234) == 1234);
     REQUIRE(PeakMagnitude(1234) == 1234);
