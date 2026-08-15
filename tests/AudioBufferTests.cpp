@@ -1,11 +1,13 @@
 #include "audio/DriftResampler.h"
 #include "audio/AudioEndpointEnumerator.h"
+#include "audio/CaptureAudioFormat.h"
 #include "audio/PcmRingBuffer.h"
 
 #include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -89,6 +91,58 @@ void TestUntrackedOverflowDoesNotChangeDiagnostics() {
     REQUIRE(ring.Overruns() == 0);
 }
 
+void TestCompatible24BitMonoWritesStereoWithoutScratchBuffer() {
+    RingStats stats;
+    PcmRingBuffer ring(4, stats.available, stats.overrunFrames, stats.lastOverrunMs);
+    const std::array<BYTE, 6> source{0x00, 0x00, 0x80, 0x00, 0x00, 0x40};
+    const CaptureAudioFormat format{CaptureAudioEncoding::PcmInteger,
+                                    CaptureAudioPath::Convert, 24, 24, 1, 3};
+    std::array<int16_t, 4> output{};
+    ring.PushConverted(source.data(), 2, format, false, 0);
+    REQUIRE(ring.Pop(output.data(), 2) == 2);
+    REQUIRE((output == std::array<int16_t, 4>{-32768, -32768, 16384, 16384}));
+}
+
+void TestCompatible32BitMonoWritesStereoWithoutScratchBuffer() {
+    RingStats stats;
+    PcmRingBuffer ring(4, stats.available, stats.overrunFrames, stats.lastOverrunMs);
+    const std::array<BYTE, 8> source{0x00, 0x00, 0x00, 0x80,
+                                     0x00, 0x00, 0x00, 0x40};
+    const CaptureAudioFormat format{CaptureAudioEncoding::PcmInteger,
+                                    CaptureAudioPath::Convert, 32, 32, 1, 4};
+    std::array<int16_t, 4> output{};
+    ring.PushConverted(source.data(), 2, format, false, 0);
+    REQUIRE(ring.Pop(output.data(), 2) == 2);
+    REQUIRE((output == std::array<int16_t, 4>{-32768, -32768, 16384, 16384}));
+}
+
+void TestCompatibleFloatStereoClampsToInt16Endpoints() {
+    RingStats stats;
+    PcmRingBuffer ring(4, stats.available, stats.overrunFrames, stats.lastOverrunMs);
+    const std::array<float, 2> source{1.5f, -1.25f};
+    const CaptureAudioFormat format{CaptureAudioEncoding::Float,
+                                    CaptureAudioPath::Convert, 32, 32, 2, 8};
+    std::array<int16_t, 2> output{};
+    ring.PushConverted(reinterpret_cast<const BYTE*>(source.data()), 1, format,
+                       false, 0);
+    REQUIRE(ring.Pop(output.data(), 1) == 1);
+    REQUIRE((output == std::array<int16_t, 2>{32767, -32768}));
+}
+
+void TestCompatibleFloatTreatsNonFiniteSamplesAsSilence() {
+    RingStats stats;
+    PcmRingBuffer ring(4, stats.available, stats.overrunFrames, stats.lastOverrunMs);
+    const std::array<float, 2> source{std::numeric_limits<float>::quiet_NaN(),
+                                      std::numeric_limits<float>::infinity()};
+    const CaptureAudioFormat format{CaptureAudioEncoding::Float,
+                                    CaptureAudioPath::Convert, 32, 32, 2, 8};
+    std::array<int16_t, 2> output{};
+    ring.PushConverted(reinterpret_cast<const BYTE*>(source.data()), 1, format,
+                       false, 0);
+    REQUIRE(ring.Pop(output.data(), 1) == 1);
+    REQUIRE((output == std::array<int16_t, 2>{0, 0}));
+}
+
 std::vector<int16_t> RenderAtRatio(double ratio, size_t& produced) {
     RingStats stats;
     PcmRingBuffer ring(256, stats.available, stats.overrunFrames, stats.lastOverrunMs);
@@ -162,6 +216,10 @@ int wmain() {
     TestFullPacketReplacesQueuedFramesAndCountsAllLoss();
     TestOversizedPacketKeepsNewestFrames();
     TestUntrackedOverflowDoesNotChangeDiagnostics();
+    TestCompatible24BitMonoWritesStereoWithoutScratchBuffer();
+    TestCompatible32BitMonoWritesStereoWithoutScratchBuffer();
+    TestCompatibleFloatStereoClampsToInt16Endpoints();
+    TestCompatibleFloatTreatsNonFiniteSamplesAsSilence();
     TestResamplerClampsRatioAndProducesBoundedStereo();
     TestResamplerResetClearsBufferedState();
     TestSharedPeriodSelectionClampsToSupportedMultiples();

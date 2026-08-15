@@ -10,8 +10,9 @@
   status, and Tab diagnostics.
 - Settings always shows its full layout. A compact `?` beside execution mode
   explains both modes without changing first-run-help state.
-- Input preflight requires exact 48 kHz, 16-bit, stereo PCM. No hidden 44.1 kHz
-  input resampler has been added.
+- Input preflight accepts 48 kHz mono/stereo 16/24/32-bit PCM and 32-bit float.
+  16-bit stereo PCM remains the conversion-free recommendation. No hidden 44.1
+  kHz input resampler has been added.
 - Optional bounded logs are shared by both modes and use timestamped filenames.
 
 Removing the video preview does not guarantee lower audio latency. The displayed

@@ -140,12 +140,14 @@ int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
         ShowAudioOnlyHelp(instance,nullptr,kHelpVersion,r.capture.settings.audioOnlyHelpVersionSeen);
     if(!r.audioOnlyStopEvent.Ensure()){CloseSavedLog();return 1;}
     r.audioOnlyStopEvent.Reset();r.capture.running.store(true,std::memory_order_release);
-    const auto pcmProbe=ProbeExactCapturePcm(r.capture.settings.captureDeviceId,
-                                             r.capture.settings.captureAudioDeviceId);
+    const auto pcmProbe=ProbeCompatibleCaptureAudio(
+        r.capture.settings.captureDeviceId,
+        r.capture.settings.captureAudioDeviceId);
     if(!pcmProbe.available){
         std::wstring message=L"오디오 입력을 시작할 수 없습니다.\n\n장치: ";
         message+=pcmProbe.deviceName.empty()?L"선택 장치":pcmProbe.deviceName;
-        message+=L"\n필수 형식: 48 kHz / 16-bit / stereo PCM\n\n설정으로 돌아갑니다.";
+        message+=L"\n지원 형식: 48 kHz · mono/stereo · 16/24/32-bit PCM 또는 32-bit float\n"
+                 L"44.1 kHz는 리샘플링 지연 가능성 때문에 현재 지원하지 않습니다.\n\n설정으로 돌아갑니다.";
         MessageBoxW(nullptr,message.c_str(),L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);
         CloseSavedLog();RelaunchWithSettings();return 1;
     }
@@ -159,7 +161,7 @@ int RunAudioOnlyApplication(HINSTANCE instance, ApplicationRuntime& r,
     if(!renderer.Start(r.capture.settings)){MessageBoxW(window,L"WASAPI 오디오 출력을 시작하지 못했습니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);DestroyAudioMixerWindow(window);CloseSavedLog();return 1;}
     const uint64_t now=GetTickCount64();r.capture.audioTrackingStartMs.store(now+kAudioTrackingWarmupMs,std::memory_order_release);
     AudioOnlyCaptureRuntime capture{r.capture.settings,r.capture.ring,{r.capture.audioCapturePacketFrames,r.capture.audioCaptureIntervalUs,r.capture.audioCaptureIntervalTotalUs,r.capture.audioCaptureCallbacks,r.capture.audioCaptureFrames,r.capture.audioMonitorStartMs,r.capture.audioLastCaptureCallbackMs},r.capture.audioTrackingStartMs,r.audioOnlyStopEvent.get(),r.capture.activeCaptureDeviceName,r.capture.activeCaptureAudioDeviceName,r.capture.audioCaptureAllocatorFrames,r.capture.audioCaptureAllocatorBuffers};
-    std::thread captureThread([&]{if(!RunAudioOnlyCapture(capture)){fwprintf(stderr,L"[audio-only] capture initialization failed; exact 48 kHz / 16-bit / stereo PCM is required.\n");MessageBoxW(window,L"오디오 캡처를 시작하지 못했습니다.\n\n48 kHz / 16-bit / stereo PCM 입력과 장치 연결 상태를 확인하세요.\n설정으로 돌아갑니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);r.restartToSettings.store(true,std::memory_order_release);PostMessageW(window,WM_CLOSE,0,0);}});
+    std::thread captureThread([&]{if(!RunAudioOnlyCapture(capture)){fwprintf(stderr,L"[audio-only] capture initialization failed; a supported 48 kHz uncompressed format is required.\n");MessageBoxW(window,L"오디오 캡처를 시작하지 못했습니다.\n\n48 kHz mono/stereo 16/24/32-bit PCM 또는 32-bit float 입력과 장치 연결 상태를 확인하세요.\n설정으로 돌아갑니다.",L"Low Latency Capture Viewer",MB_OK|MB_ICONERROR);r.restartToSettings.store(true,std::memory_order_release);PostMessageW(window,WM_CLOSE,0,0);}});
     uint64_t lastSummary=UINT64_MAX;MSG msg{};
     while(r.capture.running.load(std::memory_order_acquire)&&IsWindow(window)){
         const DWORD wait=MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT);

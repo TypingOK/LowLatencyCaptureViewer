@@ -19,10 +19,10 @@ HRESULT FindEffectiveAudioPin(IBaseFilter *source, IPin **pin) {
 }
 } // namespace
 
-ExactPcmProbeResult
-ProbeExactCapturePcm(const std::wstring &captureDeviceId,
-                     const std::wstring &captureAudioDeviceId) {
-  ExactPcmProbeResult result{};
+CaptureAudioProbeResult
+ProbeCompatibleCaptureAudio(const std::wstring &captureDeviceId,
+                            const std::wstring &captureAudioDeviceId) {
+  CaptureAudioProbeResult result{};
   const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(init) && init != RPC_E_CHANGED_MODE) {
     result.result = init;
@@ -39,23 +39,15 @@ ProbeExactCapturePcm(const std::wstring &captureDeviceId,
   if (SUCCEEDED(hr))
     hr = FindEffectiveAudioPin(source, &pin);
   if (SUCCEEDED(hr)) {
-    IEnumMediaTypes *types = nullptr;
-    hr = pin->EnumMediaTypes(&types);
-    if (SUCCEEDED(hr) && types) {
-      AM_MEDIA_TYPE *type = nullptr;
-      while (types->Next(1, &type, nullptr) == S_OK) {
-        if (type && IsExactCapturePcmMediaType(*type))
-          result.available = true;
-        DeleteMediaType(type);
-        type = nullptr;
-        if (result.available)
-          break;
-      }
-      types->Release();
-      hr = result.available ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
-    }
+    AM_MEDIA_TYPE *selected =
+        SelectSupportedCaptureAudioMediaType(*pin, result.format,
+                                             &result.rejection);
+    result.available = selected != nullptr;
+    if (selected) DeleteMediaType(selected);
+    hr = result.available ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
   }
   result.result = hr;
+  if (result.available) result.rejection = CaptureAudioFormatRejection::None;
   Release(pin);
   Release(source);
   if (SUCCEEDED(init))

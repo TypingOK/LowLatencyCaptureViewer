@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/CaptureAudioFormat.h"
 #include "capture/DirectShowTypes.h"
 
 #include <atomic>
@@ -19,4 +20,5 @@ struct AudioCaptureStats {
 
 ISampleGrabberCB* CreateAudioCaptureCallback(PcmRingBuffer& ring,
                                              AudioCaptureStats stats,
-                                             std::atomic<uint64_t>& trackingStartMs);
+                                             std::atomic<uint64_t>& trackingStartMs,
+                                             CaptureAudioFormat format);

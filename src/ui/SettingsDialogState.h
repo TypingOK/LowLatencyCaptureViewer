@@ -33,7 +33,7 @@ struct SettingsDialogState {
     HWND saveLogCheck = nullptr; HWND showConsoleCheck = nullptr;
     HWND skipStartupCheck = nullptr; HWND skipStartupHint = nullptr;
     HWND versionWatermark = nullptr;
-    HWND audioOnlyHelpButton = nullptr;
+    HWND audioOnlyHelpButton = nullptr; HWND captureAudioHelpButton = nullptr;
     HWND startButton = nullptr; HWND cancelButton = nullptr;
     HWND tooltipWindow = nullptr; HWND activeTooltipTarget = nullptr;
     std::vector<HFONT> uiFonts;

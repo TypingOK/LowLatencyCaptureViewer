@@ -13,13 +13,10 @@ int wmain() {
     static_assert(!std::is_copy_assignable_v<PcmAudioBranch>);
     PcmAudioBranch branch;
     WAVEFORMATEX exact{}; exact.wFormatTag=WAVE_FORMAT_PCM; exact.nChannels=2; exact.nSamplesPerSec=48000; exact.wBitsPerSample=16; exact.nBlockAlign=4; exact.nAvgBytesPerSec=192000;
-    if(!IsExactCapturePcmFormat(exact))return 1;
-    auto wrongRate=exact;wrongRate.nSamplesPerSec=44100;wrongRate.nAvgBytesPerSec=176400;if(IsExactCapturePcmFormat(wrongRate))return 2;
-    auto wrongChannels=exact;wrongChannels.nChannels=1;wrongChannels.nBlockAlign=2;wrongChannels.nAvgBytesPerSec=96000;if(IsExactCapturePcmFormat(wrongChannels))return 3;
-    AM_MEDIA_TYPE legacyType{};legacyType.majortype=MEDIATYPE_Audio;legacyType.subtype=MEDIASUBTYPE_PCM;legacyType.formattype=FORMAT_WaveFormatEx;legacyType.cbFormat=sizeof(exact);legacyType.pbFormat=reinterpret_cast<BYTE*>(&exact);if(!IsExactCapturePcmMediaType(legacyType))return 4;
+    AM_MEDIA_TYPE legacyType{};legacyType.majortype=MEDIATYPE_Audio;legacyType.subtype=MEDIASUBTYPE_PCM;legacyType.formattype=FORMAT_WaveFormatEx;legacyType.cbFormat=sizeof(exact);legacyType.pbFormat=reinterpret_cast<BYTE*>(&exact);if(!IsSupportedCaptureAudioMediaType(legacyType))return 1;
     WAVEFORMATEXTENSIBLE extended{};extended.Format=exact;extended.Format.wFormatTag=WAVE_FORMAT_EXTENSIBLE;extended.Format.cbSize=sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX);extended.Samples.wValidBitsPerSample=16;extended.dwChannelMask=KSAUDIO_SPEAKER_STEREO;extended.SubFormat=KSDATAFORMAT_SUBTYPE_PCM;
-    AM_MEDIA_TYPE extendedType=legacyType;extendedType.cbFormat=sizeof(extended);extendedType.pbFormat=reinterpret_cast<BYTE*>(&extended);if(!IsExactCapturePcmMediaType(extendedType))return 5;
-    extended.SubFormat=MEDIASUBTYPE_IEEE_FLOAT;if(IsExactCapturePcmMediaType(extendedType))return 6;extended.SubFormat=KSDATAFORMAT_SUBTYPE_PCM;extended.Format.cbSize=0;if(IsExactCapturePcmMediaType(extendedType))return 7;extended.Format.cbSize=sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX);extended.Format.nChannels=6;extended.Format.nBlockAlign=12;extended.Format.nAvgBytesPerSec=576000;extended.dwChannelMask=KSAUDIO_SPEAKER_5POINT1;if(IsExactCapturePcmMediaType(extendedType))return 8;
+    AM_MEDIA_TYPE extendedType=legacyType;extendedType.cbFormat=sizeof(extended);extendedType.pbFormat=reinterpret_cast<BYTE*>(&extended);if(!IsSupportedCaptureAudioMediaType(extendedType))return 2;
+    extended.SubFormat=MEDIASUBTYPE_IEEE_FLOAT;if(IsSupportedCaptureAudioMediaType(extendedType))return 3;extended.SubFormat=KSDATAFORMAT_SUBTYPE_PCM;extended.Format.cbSize=0;if(IsSupportedCaptureAudioMediaType(extendedType))return 4;extended.Format.cbSize=sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX);extended.Format.nChannels=6;extended.Format.nBlockAlign=12;extended.Format.nAvgBytesPerSec=576000;extended.dwChannelMask=KSAUDIO_SPEAKER_5POINT1;if(IsSupportedCaptureAudioMediaType(extendedType))return 5;
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 9;
     CaptureGraph graph;if(FAILED(graph.Create())){CoUninitialize();return 9;}
     IBaseFilter* nullRenderer=nullptr;IPin* input=nullptr;

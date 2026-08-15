@@ -9,26 +9,36 @@
 
 namespace {
 template<class T> void Release(T*& value) { if (value) { value->Release(); value=nullptr; } }
-AM_MEDIA_TYPE* SelectExactPcm(IPin& pin) {
+AM_MEDIA_TYPE* SelectSupportedCaptureAudioMediaTypeImpl(IPin& pin,
+                                                        CaptureAudioFormat& format,
+                                                        CaptureAudioFormatRejection* rejection) {
     IEnumMediaTypes* types=nullptr; if(FAILED(pin.EnumMediaTypes(&types))||!types)return nullptr;
     AM_MEDIA_TYPE* selected=nullptr; AM_MEDIA_TYPE* type=nullptr;
+    CaptureAudioFormatRejection firstRejection = CaptureAudioFormatRejection::Malformed;
     while(types->Next(1,&type,nullptr)==S_OK){
-        if(type&&IsExactCapturePcmMediaType(*type)){selected=type;break;}
+        const auto result = type ? ClassifyCaptureAudioMediaType(*type)
+                                 : CaptureAudioFormatResult{};
+        if(result.supported){format=result.format;selected=type;break;}
+        if (firstRejection == CaptureAudioFormatRejection::Malformed ||
+            result.reason == CaptureAudioFormatRejection::SampleRate) {
+            firstRejection = result.reason;
+        }
         DeleteMediaType(type);type=nullptr;
     }
-    types->Release();return selected;
+    types->Release();
+    if (rejection && !selected) *rejection = firstRejection;
+    return selected;
 }
 }
 
-bool IsExactCapturePcmFormat(const WAVEFORMATEX& wave) noexcept { return wave.wFormatTag==WAVE_FORMAT_PCM&&wave.nChannels==kChannels&&wave.nSamplesPerSec==kSampleRate&&wave.wBitsPerSample==kBitsPerSample&&wave.nBlockAlign==4&&wave.nAvgBytesPerSec==kSampleRate*4; }
-bool IsExactCapturePcmMediaType(const AM_MEDIA_TYPE& type) noexcept {
-    if(type.majortype!=MEDIATYPE_Audio||type.subtype!=MEDIASUBTYPE_PCM||type.formattype!=FORMAT_WaveFormatEx||!type.pbFormat||type.cbFormat<sizeof(WAVEFORMATEX))return false;
-    const auto& wave=*reinterpret_cast<const WAVEFORMATEX*>(type.pbFormat);
-    if(wave.nChannels!=kChannels||wave.nSamplesPerSec!=kSampleRate||wave.wBitsPerSample!=kBitsPerSample||wave.nBlockAlign!=4||wave.nAvgBytesPerSec!=kSampleRate*4)return false;
-    if(wave.wFormatTag==WAVE_FORMAT_PCM)return true;
-    if(wave.wFormatTag!=WAVE_FORMAT_EXTENSIBLE||wave.cbSize<sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX)||type.cbFormat<sizeof(WAVEFORMATEXTENSIBLE))return false;
-    const auto& extensible=*reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(type.pbFormat);
-    return extensible.SubFormat==KSDATAFORMAT_SUBTYPE_PCM&&extensible.Samples.wValidBitsPerSample==kBitsPerSample&&extensible.dwChannelMask==KSAUDIO_SPEAKER_STEREO;
+AM_MEDIA_TYPE* SelectSupportedCaptureAudioMediaType(IPin& pin,
+                                                     CaptureAudioFormat& format,
+                                                     CaptureAudioFormatRejection* rejection) {
+    return SelectSupportedCaptureAudioMediaTypeImpl(pin, format, rejection);
+}
+
+bool IsSupportedCaptureAudioMediaType(const AM_MEDIA_TYPE& type) noexcept {
+    return ClassifyCaptureAudioMediaType(type).supported;
 }
 
 PcmAudioBranch::~PcmAudioBranch() { Reset(); }
@@ -36,10 +46,13 @@ HRESULT PcmAudioBranch::Connect(IGraphBuilder& graph, IPin& sourcePin, const Pcm
     Reset(); HRESULT hr = CoCreateInstance(CLSID_SampleGrabber, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&grabberFilter_));
     if (FAILED(hr)) return hr; if (FAILED(hr=graph.AddFilter(grabberFilter_, L"PCM Latest Audio"))) return hr;
     if (FAILED(hr=grabberFilter_->QueryInterface(__uuidof(ISampleGrabber), reinterpret_cast<void**>(&grabber_)))) return hr;
-    std::unique_ptr<AM_MEDIA_TYPE,decltype(&DeleteMediaType)> type(SelectExactPcm(sourcePin),DeleteMediaType);
+    CaptureAudioFormat format{};
+    std::unique_ptr<AM_MEDIA_TYPE,decltype(&DeleteMediaType)> type(
+        SelectSupportedCaptureAudioMediaType(sourcePin, format),DeleteMediaType);
     if(!type)return VFW_E_TYPE_NOT_ACCEPTED;
     if (FAILED(hr=grabber_->SetMediaType(type.get()))) return hr; if (FAILED(hr=grabber_->SetOneShot(FALSE))) return hr; if (FAILED(hr=grabber_->SetBufferSamples(FALSE))) return hr;
-    callback_=CreateAudioCaptureCallback(config.ring, config.stats, config.trackingStartMs);
+    callback_=CreateAudioCaptureCallback(config.ring, config.stats,
+                                          config.trackingStartMs, format);
     if (FAILED(hr=grabber_->SetCallback(callback_,0))) return hr;
     if (FAILED(hr=CoCreateInstance(CLSID_NullRenderer,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&nullRenderer_)))) return hr;
     if (FAILED(hr=graph.AddFilter(nullRenderer_,L"Audio Null Renderer"))) return hr;

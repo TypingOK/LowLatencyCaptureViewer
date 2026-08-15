@@ -79,6 +79,12 @@ int wmain() {
   Require(SettingsModeHelpVisible(RunMode::VideoAndAudio));
   Require(SettingsModeHelpVisible(RunMode::AudioOnly));
   for (UINT dpi : {96u, 144u}) {
+    const auto row = CalculateCaptureAudioRowLayout(dpi);
+    Require(row.combo.right <= row.help.left);
+    Require(row.help.right <= MulDiv(950, dpi, 96));
+    Require(row.combo.top == row.help.top);
+  }
+  for (UINT dpi : {96u, 144u}) {
     const auto layout = CalculateSettingsWindowBehaviorLayout(dpi);
     Require(layout.relativeWarning.bottom <= layout.borderless.top);
     Require(layout.borderless.bottom <= layout.snap.top);

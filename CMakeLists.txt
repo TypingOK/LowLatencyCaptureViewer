@@ -17,6 +17,7 @@ add_executable(LowLatencyCaptureViewer
     src/audio/PcmRingBuffer.cpp
     src/audio/DriftResampler.cpp
     src/audio/AudioMixer.cpp
+    src/audio/CaptureAudioFormat.cpp
     src/audio/AudioLatencyStats.cpp
     src/audio/AudioEndpointEnumerator.cpp
     src/audio/DefaultEndpointWatcher.cpp
@@ -36,6 +37,7 @@ add_executable(LowLatencyCaptureViewer
     src/ui/WindowSizing.cpp
     src/ui/AudioMixerUiPolicy.cpp
     src/ui/AudioOnlyHelp.cpp
+    src/ui/CaptureAudioFormatHelp.cpp
     src/ui/AudioMixerWindow.cpp
     src/ui/SettingsDialog.cpp
     src/ui/ViewerWindow.cpp
@@ -150,13 +152,14 @@ if (BUILD_TESTING)
     add_executable(AudioBufferTests
         tests/AudioBufferTests.cpp
         src/audio/PcmRingBuffer.cpp
+        src/audio/CaptureAudioFormat.cpp
         src/audio/DriftResampler.cpp
         src/audio/AudioEndpointEnumerator.cpp
     )
     target_include_directories(AudioBufferTests PRIVATE src)
     set_target_properties(AudioBufferTests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_compile_definitions(AudioBufferTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(AudioBufferTests PRIVATE ole32 oleaut32 uuid)
+    target_link_libraries(AudioBufferTests PRIVATE ole32 oleaut32 strmiids uuid)
     if (MSVC)
         target_compile_options(AudioBufferTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
@@ -170,6 +173,18 @@ if (BUILD_TESTING)
         target_compile_options(AudioMixerTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME AudioMixerTests COMMAND AudioMixerTests)
+
+    add_executable(CaptureAudioFormatTests
+        tests/CaptureAudioFormatTests.cpp
+        src/audio/CaptureAudioFormat.cpp)
+    target_include_directories(CaptureAudioFormatTests PRIVATE src)
+    set_target_properties(CaptureAudioFormatTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(CaptureAudioFormatTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(CaptureAudioFormatTests PRIVATE strmiids uuid)
+    if (MSVC)
+        target_compile_options(CaptureAudioFormatTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME CaptureAudioFormatTests COMMAND CaptureAudioFormatTests)
 
     add_executable(AudioMixerUiPolicyTests
         tests/AudioMixerUiPolicyTests.cpp
@@ -209,6 +224,7 @@ if (BUILD_TESTING)
         src/capture/DirectShowHelpers.cpp
         src/capture/DeviceEnumerator.cpp
         src/audio/PcmRingBuffer.cpp
+        src/audio/CaptureAudioFormat.cpp
         src/diagnostics/Logger.cpp
         src/config/AppPaths.cpp)
     foreach(forbidden_source IN ITEMS
@@ -238,6 +254,7 @@ if (BUILD_TESTING)
         src/capture/AudioCaptureCallback.cpp
         src/capture/DirectShowHelpers.cpp
         src/audio/PcmRingBuffer.cpp
+        src/audio/CaptureAudioFormat.cpp
         src/diagnostics/Logger.cpp
         src/config/AppPaths.cpp)
     target_include_directories(PcmAudioBranchTests PRIVATE src)

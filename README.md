@@ -147,11 +147,12 @@ Minimizing keeps playback running but disables optional peak publication.
 Settings always uses the full layout; the compact `?` beside execution mode
 explains both Video + Audio and Audio Only.
 
-Audio-only preflight accepts only exact 48 kHz, 16-bit, stereo legacy or
-extensible PCM. It deliberately adds no input sample-rate converter. A sound
-card Line In can be selected as the capture-audio device; when using it, disable
-Windows **Listen to this device** because that creates a separate monitoring
-path with its own delay.
+Audio-only preflight accepts 48 kHz mono/stereo 16/24/32-bit legacy or
+extensible PCM and 32-bit float. 48 kHz / 16-bit / stereo PCM is the
+conversion-free recommendation. It deliberately adds no input sample-rate
+converter. A sound card Line In can be selected as the capture-audio device;
+when using it, disable Windows **Listen to this device** because that creates a
+separate monitoring path with its own delay.
 
 Optional saved diagnostics apply to both modes. Managed files are named
 `LowLatencyCapture_YYYYMMDD_HHMMSS.log` with `_partNN` rotation and are stored

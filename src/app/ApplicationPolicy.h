@@ -20,6 +20,8 @@ std::wstring_view AudioMixerSmokeAbsenceMarkers() noexcept;
 struct SettingsModeRowLayout { RECT combo{}; RECT help{}; RECT start{}; RECT cancel{}; };
 SettingsModeRowLayout CalculateSettingsModeRowLayout(UINT dpi) noexcept;
 bool SettingsModeHelpVisible(RunMode) noexcept;
+struct CaptureAudioRowLayout { RECT combo{}; RECT help{}; };
+CaptureAudioRowLayout CalculateCaptureAudioRowLayout(UINT dpi) noexcept;
 struct SettingsWindowBehaviorLayout {
   RECT relativeWarning{};
   RECT borderless{};

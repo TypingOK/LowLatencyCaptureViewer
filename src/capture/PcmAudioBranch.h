@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/CaptureAudioFormat.h"
 #include "capture/AudioCaptureCallback.h"
 
 #include <atomic>
@@ -14,8 +15,10 @@ struct PcmAudioBranchConfig {
     std::atomic<LONG>& allocatorBuffers;
 };
 
-bool IsExactCapturePcmFormat(const WAVEFORMATEX& format) noexcept;
-bool IsExactCapturePcmMediaType(const AM_MEDIA_TYPE& type) noexcept;
+bool IsSupportedCaptureAudioMediaType(const AM_MEDIA_TYPE& type) noexcept;
+AM_MEDIA_TYPE* SelectSupportedCaptureAudioMediaType(IPin& pin,
+                                                     CaptureAudioFormat& format,
+                                                     CaptureAudioFormatRejection* rejection = nullptr);
 
 class PcmAudioBranch {
 public:

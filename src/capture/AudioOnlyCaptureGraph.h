@@ -1,16 +1,19 @@
 #pragma once
+#include "audio/CaptureAudioFormat.h"
 #include "capture/AudioCaptureCallback.h"
 #include "config/AppSettings.h"
 #include <atomic>
 #include <string>
-struct ExactPcmProbeResult {
+struct CaptureAudioProbeResult {
   bool available = false;
   HRESULT result = E_FAIL;
   std::wstring deviceName;
+  CaptureAudioFormat format{};
+  CaptureAudioFormatRejection rejection = CaptureAudioFormatRejection::Malformed;
 };
-ExactPcmProbeResult
-ProbeExactCapturePcm(const std::wstring &captureDeviceId,
-                     const std::wstring &captureAudioDeviceId);
+CaptureAudioProbeResult
+ProbeCompatibleCaptureAudio(const std::wstring &captureDeviceId,
+                            const std::wstring &captureAudioDeviceId);
 class PcmRingBuffer;
 struct AudioOnlyCaptureRuntime {
   const AppSettings &settings;

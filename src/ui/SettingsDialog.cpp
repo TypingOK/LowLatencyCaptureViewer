@@ -1,5 +1,6 @@
 #include "ui/SettingsDialog.h"
 #include "ui/AudioOnlyHelp.h"
+#include "ui/CaptureAudioFormatHelp.h"
 #include "ui/SettingsDialogState.h"
 #include "app/AppTypes.h"
 #include "app/ApplicationPolicy.h"
@@ -76,6 +77,7 @@ constexpr int IDC_SETTINGS_VOLUME_BOOST = 2029;
 constexpr int IDC_SETTINGS_VOLUME_BOOST_HELP = 2030;
 constexpr int IDC_SETTINGS_RUN_MODE = 2032;
 constexpr int IDC_SETTINGS_AUDIO_ONLY_HELP = 2033;
+constexpr int IDC_SETTINGS_CAPTURE_AUDIO_HELP = 2034;
 constexpr UINT WM_AUDIOCLIENT3_PROBE_COMPLETE = WM_APP + 73;
 constexpr UINT WM_SETTINGS_TOOLTIP_SHOW = WM_APP + 74;
 constexpr UINT WM_SETTINGS_TOOLTIP_HIDE = WM_APP + 75;
@@ -169,8 +171,18 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->captureDeviceLabel, 505, 68, 120, 24, dpi);
     PlaceSettingsControl(state->captureDeviceCombo, 630, 64, 295, 220, dpi);
     PlaceSettingsControl(state->captureAudioDeviceLabel, 505, 112, 120, 24, dpi);
-    PlaceSettingsControl(state->captureAudioDeviceCombo, 630, 108, 295, 220, dpi);
-    PlaceSettingsControl(state->captureAudioStatus, 630, 112, 295, 24, dpi);
+    const auto captureAudioRow = CalculateCaptureAudioRowLayout(dpi);
+    SetWindowPos(state->captureAudioDeviceCombo, nullptr,
+                 captureAudioRow.combo.left, captureAudioRow.combo.top,
+                 captureAudioRow.combo.right - captureAudioRow.combo.left,
+                 captureAudioRow.combo.bottom - captureAudioRow.combo.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    PlaceSettingsControl(state->captureAudioStatus, 630, 112, 265, 24, dpi);
+    SetWindowPos(state->captureAudioHelpButton, nullptr,
+                 captureAudioRow.help.left, captureAudioRow.help.top,
+                 captureAudioRow.help.right - captureAudioRow.help.left,
+                 captureAudioRow.help.bottom - captureAudioRow.help.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
     PlaceSettingsControl(state->videoLabel, 505, 156, 120, 24, dpi);
     PlaceSettingsControl(state->videoCombo, 630, 152, 295, 120, dpi);
     PlaceSettingsControl(state->pixelFormatLabel, 505, 200, 120, 24, dpi);
@@ -238,6 +250,7 @@ static void UpdateAudioControlVisibility(SettingsDialogState* state) {
              state->volumeBoostCheck, state->volumeBoostHelp,
              state->driftLabel, state->driftHelp, state->driftCombo,
              state->pcmQueueLabel, state->pcmQueueHelp, state->pcmQueueCombo,
+             state->captureAudioHelpButton,
              state->windowSnapCheck, state->saveLogCheck,
              state->showConsoleCheck}) {
         SetSettingsControlVisible(control, true);
@@ -546,6 +559,28 @@ static bool AudioOnlySelected(const SettingsDialogState* state) {
         SendMessageW(state->runModeCombo, CB_GETCURSEL, 0, 0) == 1;
 }
 
+static std::wstring LocalizedCaptureAudioRejection(
+    CaptureAudioFormatRejection reason) {
+    if (IsEnglishUi()) return DescribeCaptureAudioFormatRejection(reason);
+    switch (reason) {
+    case CaptureAudioFormatRejection::SampleRate:
+        return L"44.1 kHz를 포함한 다른 샘플레이트는 추후 지원 예정";
+    case CaptureAudioFormatRejection::Channels:
+        return L"mono 또는 stereo 입력만 지원";
+    case CaptureAudioFormatRejection::Encoding:
+        return L"비압축 PCM 또는 32-bit float 입력만 지원";
+    case CaptureAudioFormatRejection::Bits:
+        return L"16/24/32-bit PCM 또는 32-bit float만 지원";
+    case CaptureAudioFormatRejection::Malformed:
+        return L"장치가 올바르지 않은 오디오 형식을 보고함";
+    case CaptureAudioFormatRejection::NotAudio:
+        return L"선택한 핀이 오디오 입력이 아님";
+    case CaptureAudioFormatRejection::None:
+        break;
+    }
+    return L"지원하지 않는 캡처 오디오 형식";
+}
+
 static void UpdateRunModeUi(SettingsDialogState* state) {
     if (!state) return;
     const bool audioOnly = AudioOnlySelected(state);
@@ -559,13 +594,23 @@ static void UpdateRunModeUi(SettingsDialogState* state) {
         SetSettingsControlVisible(control,!audioOnly);
     }
     SetSettingsControlVisible(state->audioOnlyHelpButton,SettingsModeHelpVisible(audioOnly?RunMode::AudioOnly:RunMode::VideoAndAudio));
+    SetSettingsControlVisible(state->captureAudioHelpButton, true);
     if (!audioOnly) { UpdateVideoCapabilityStatus(state); return; }
-    const auto probe=ProbeExactCapturePcm(SelectedCaptureDeviceId(state),
-                                         SelectedCaptureAudioDeviceId(state));
+    const auto probe=ProbeCompatibleCaptureAudio(SelectedCaptureDeviceId(state),
+                                                 SelectedCaptureAudioDeviceId(state));
     EnableWindow(state->startButton,probe.available?TRUE:FALSE);
-    std::wstring message=probe.available
-        ? UI_TEXT(L"오디오 입력 확인됨: 48 kHz / 16-bit / stereo PCM")
-        : UI_TEXT(L"48 kHz / 16-bit / stereo PCM required");
+    std::wstring message;
+    if (probe.available) {
+        message = probe.format.path == CaptureAudioPath::Direct
+            ? UI_TEXT(L"직결 오디오 입력 확인됨: ")
+            : UI_TEXT(L"호환 변환 오디오 입력 확인됨: ");
+        message += DescribeCaptureAudioFormat(probe.format, false);
+        message += probe.format.path == CaptureAudioPath::Direct
+            ? UI_TEXT(L" (권장)") : UI_TEXT(L" · 추가 대기 없음");
+    } else {
+        message = UI_TEXT(L"지원하지 않는 오디오 입력: ");
+        message += LocalizedCaptureAudioRejection(probe.rejection);
+    }
     if(!probe.deviceName.empty()){message+=L" · ";message+=probe.deviceName;}
     SetWindowTextW(state->videoCapabilityStatus,message.c_str());
     SetSettingsControlVisible(state->videoCapabilityStatus,true);
@@ -1271,7 +1316,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         state->captureAudioDeviceCombo = CreateWindowExW(
             0, L"COMBOBOX", nullptr,
             WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
-            550, 108, 245, 220, hwnd,
+            550, 108, 220, 220, hwnd,
             reinterpret_cast<HMENU>(
                 static_cast<INT_PTR>(IDC_SETTINGS_CAPTURE_AUDIO_DEVICE)),
             instance, nullptr);
@@ -1290,10 +1335,17 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
         }
         SendMessageW(state->captureAudioDeviceCombo, CB_SETCURSEL,
                      selectedCaptureAudioDevice, 0);
+        state->captureAudioHelpButton = CreateWindowExW(
+            0, L"BUTTON", L"?", WS_CHILD | WS_VISIBLE | WS_TABSTOP |
+                BS_PUSHBUTTON,
+            772, 108, 24, 24, hwnd,
+            reinterpret_cast<HMENU>(
+                static_cast<INT_PTR>(IDC_SETTINGS_CAPTURE_AUDIO_HELP)),
+            instance, nullptr);
         state->captureAudioStatus = CreateWindowExW(
             0, L"STATIC", UI_TEXT(L"내부 오디오 확인 중…"),
             WS_CHILD | SS_LEFTNOWORDWRAP,
-            550, 108, 245, 24, hwnd, nullptr, instance, nullptr);
+            550, 108, 220, 24, hwnd, nullptr, instance, nullptr);
 
         state->videoLabel = makeLabel(UI_TEXT(L"캡처 해상도"), 430, 156);
         state->videoCombo = CreateWindowExW(
@@ -1548,6 +1600,7 @@ static LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg,
             return 0;
         }
         if(LOWORD(wParam)==IDC_SETTINGS_AUDIO_ONLY_HELP&&HIWORD(wParam)==BN_CLICKED){ShowAudioOnlyHelp(GetModuleHandleW(nullptr),hwnd,1,ActiveSettings().audioOnlyHelpVersionSeen,AudioOnlyHelpInvocation::Manual);return 0;}
+        if(LOWORD(wParam)==IDC_SETTINGS_CAPTURE_AUDIO_HELP&&HIWORD(wParam)==BN_CLICKED){ShowCaptureAudioFormatHelp(hwnd);return 0;}
         if (LOWORD(wParam) == IDC_SETTINGS_AUDIO &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             RememberCurrentBufferChoice(state);
