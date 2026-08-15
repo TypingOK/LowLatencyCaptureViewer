@@ -21,10 +21,13 @@ add_executable(LowLatencyCaptureViewer
     src/audio/WasapiRenderer.cpp
     src/capture/AudioCaptureCallback.cpp
     src/capture/VideoCaptureCallback.cpp
+    src/capture/CaptureGraph.cpp
     src/video/LatestVideoFrame.cpp
     src/video/CompressedDecoder.cpp
     src/video/D3D11Renderer.cpp
     src/video/VideoFormats.cpp
+    src/ui/WindowSizing.cpp
+    src/app/Application.cpp
 )
 
 target_include_directories(LowLatencyCaptureViewer PRIVATE src)
@@ -123,6 +126,26 @@ if (BUILD_TESTING)
         target_compile_options(LatestVideoFrameTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME LatestVideoFrameTests COMMAND LatestVideoFrameTests)
+
+    add_executable(WindowSizingTests
+        tests/WindowSizingTests.cpp
+        src/ui/WindowSizing.cpp)
+    target_include_directories(WindowSizingTests PRIVATE src)
+    set_target_properties(WindowSizingTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(WindowSizingTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(WindowSizingTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME WindowSizingTests COMMAND WindowSizingTests)
+
+    add_executable(ApplicationTests tests/ApplicationTests.cpp src/app/Application.cpp)
+    target_include_directories(ApplicationTests PRIVATE src)
+    set_target_properties(ApplicationTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(ApplicationTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(ApplicationTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME ApplicationTests COMMAND ApplicationTests)
 endif()
 
 target_compile_definitions(LowLatencyCaptureViewer PRIVATE

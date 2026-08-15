@@ -58,6 +58,7 @@
 #include <unordered_map>
 
 #include "app/AppTypes.h"
+#include "app/Application.h"
 #include "config/AppPaths.h"
 #include "config/AppSettings.h"
 #include "config/SettingsStore.h"
@@ -72,11 +73,15 @@
 #include "audio/WasapiRenderer.h"
 #include "capture/AudioCaptureCallback.h"
 #include "capture/VideoCaptureCallback.h"
+#include "capture/CaptureGraph.h"
 #include "video/LatestVideoFrame.h"
 #include "video/VideoTypes.h"
 #include "video/CompressedDecoder.h"
 #include "video/VideoFormats.h"
 #include "video/D3D11Renderer.h"
+#include "ui/WindowSizing.h"
+#include "ui/ViewerWindowState.h"
+#include "ui/SettingsDialogState.h"
 
 AppSettings g_settings{};
 
@@ -467,9 +472,9 @@ static bool UnifiedCaptureRenderLoop(HWND host) {
         AvSetMmThreadPriority(videoMmcss, AVRT_PRIORITY_HIGH);
     }
 
+    CaptureGraph captureGraph;
     IGraphBuilder* graph = nullptr;
     IMediaControl* control = nullptr;
-    IMediaFilter* mediaFilter = nullptr;
     IBaseFilter* capture = nullptr;
     IBaseFilter* audioCapture = nullptr;
     IPin* videoPin = nullptr;
@@ -500,13 +505,10 @@ static bool UnifiedCaptureRenderLoop(HWND host) {
 
     do {
         initializationStage = L"create DirectShow graph";
-        hr = CoCreateInstance(CLSID_FilterGraph, nullptr, CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&graph));
+        hr = captureGraph.Create();
         if (FAILED(hr)) break;
-        hr = graph->QueryInterface(IID_PPV_ARGS(&control));
-        if (FAILED(hr)) break;
-        graph->QueryInterface(IID_PPV_ARGS(&mediaFilter));
-        if (mediaFilter) mediaFilter->SetSyncSource(nullptr);
+        graph = captureGraph.graph();
+        control = captureGraph.control();
 
         initializationStage = L"find selected video capture filter";
         hr = FindCaptureFilter(g_settings.captureDeviceId, &capture,
@@ -881,11 +883,9 @@ static bool UnifiedCaptureRenderLoop(HWND host) {
     SafeRelease(audioPin);
     SafeRelease(audioCapture);
     SafeRelease(capture);
-    SafeRelease(mediaFilter);
-    SafeRelease(control);
-    SafeRelease(graph);
     renderer.reset();
     compressedDecoder.reset();
+    captureGraph.Reset();
     if (videoMmcss) AvRevertMmThreadCharacteristics(videoMmcss);
     CoUninitialize();
     return initialized;
@@ -930,80 +930,6 @@ constexpr UINT WM_AUDIOCLIENT3_PROBE_COMPLETE = WM_APP + 73;
 constexpr UINT WM_SETTINGS_TOOLTIP_SHOW = WM_APP + 74;
 constexpr UINT WM_SETTINGS_TOOLTIP_HIDE = WM_APP + 75;
 constexpr UINT WM_CAPTURE_AUDIO_PROBE_COMPLETE = WM_APP + 76;
-
-struct SettingsDialogState {
-    HWND languageLabel = nullptr;
-    HWND languageCombo = nullptr;
-    HWND audioLabel = nullptr;
-    HWND bufferLabel = nullptr;
-    HWND audioOutputLabel = nullptr;
-    HWND volumeHudLabel = nullptr;
-    HWND volumeBoostCheck = nullptr;
-    HWND volumeBoostHelp = nullptr;
-    HWND driftLabel = nullptr;
-    HWND driftHelp = nullptr;
-    HWND pcmQueueLabel = nullptr;
-    HWND pcmQueueHelp = nullptr;
-    HWND presentationLabel = nullptr;
-    HWND presentationHelp = nullptr;
-    HWND scalingLabel = nullptr;
-    HWND videoLabel = nullptr;
-    HWND captureDeviceLabel = nullptr;
-    HWND captureAudioDeviceLabel = nullptr;
-    HWND captureAudioStatus = nullptr;
-    HWND pixelFormatLabel = nullptr;
-    HWND frameRateLabel = nullptr;
-    HWND videoCapabilityStatus = nullptr;
-    HWND audioCombo = nullptr;
-    HWND bufferCombo = nullptr;
-    HWND audioOutputCombo = nullptr;
-    HWND volumeHudCombo = nullptr;
-    HWND muteBackgroundCheck = nullptr;
-    HWND driftCombo = nullptr;
-    HWND pcmQueueCombo = nullptr;
-    HWND audioStatus = nullptr;
-    HWND presentationCombo = nullptr;
-    HWND scalingCombo = nullptr;
-    HWND videoCombo = nullptr;
-    HWND captureDeviceCombo = nullptr;
-    HWND captureAudioDeviceCombo = nullptr;
-    HWND pixelFormatCombo = nullptr;
-    HWND frameRateCombo = nullptr;
-    HWND pixelCheck = nullptr;
-    HWND relativeSizeCheck = nullptr;
-    HWND relativeSizeWarning = nullptr;
-    HWND borderlessCheck = nullptr;
-    HWND windowSnapCheck = nullptr;
-    HWND saveLogCheck = nullptr;
-    HWND showConsoleCheck = nullptr;
-    HWND skipStartupCheck = nullptr;
-    HWND skipStartupHint = nullptr;
-    HWND versionWatermark = nullptr;
-    HWND advancedToggle = nullptr;
-    HWND startButton = nullptr;
-    HWND cancelButton = nullptr;
-    HWND tooltipWindow = nullptr;
-    HWND activeTooltipTarget = nullptr;
-    std::vector<HFONT> uiFonts;
-    std::thread probeThread;
-    std::thread captureAudioProbeThread;
-    std::atomic<bool> probeReady{false};
-    std::atomic<bool> captureAudioProbeReady{false};
-    AudioClient3Support probe{};
-    InternalCaptureAudioProbe captureAudioProbe{};
-    std::vector<UINT32> sharedPeriodChoices;
-    std::vector<CaptureDeviceInfo> captureDevices;
-    std::vector<CaptureDeviceInfo> captureAudioDevices;
-    std::vector<AudioEndpointInfo> audioEndpoints;
-    std::vector<PixelFormatSupport> pixelFormats;
-    VideoPreset initialVideoPreset = VideoPreset::R1920x1080;
-    HMONITOR currentMonitor = nullptr;
-    UINT32 selectedSharedPeriodFrames = 0;
-    int selectedBufferMs = kRecommendedWasapiBufferMs;
-    bool bufferItemsAreSharedFrames = false;
-    bool showAdvanced = false;
-    bool accepted = false;
-};
 
 static int SettingsPixels(int dips, UINT dpi) {
     return MulDiv(dips, dpi ? dpi : USER_DEFAULT_SCREEN_DPI,
@@ -2706,37 +2632,14 @@ static bool ShowSettingsDialog(HINSTANCE hInst) {
 // Win32 UI
 // -----------------------------------------------------------------------------
 
-static bool g_fullscreen = false;
-// Set only when pixel-perfect startup automatically fills a matching monitor.
-// Esc exits the viewer directly in that case; manually entered F11 fullscreen
-// retains the usual first-Esc-to-windowed behavior.
-static bool g_autoFullscreen = false;
-static WINDOWPLACEMENT g_prevPlacement{ sizeof(g_prevPlacement) };
-static LONG_PTR g_prevStyle = 0;
-static RECT g_lastWindowedRect{};
-static bool g_haveLastWindowedRect = false;
-static bool g_windowPositionPersisted = false;
+// Window interaction state belongs to the viewer rather than application-wide
+// globals. It is intentionally used only on the UI thread.
+static ViewerWindowState g_viewerWindow{};
 static constexpr int kWindowSnapDistanceDip = 20;
 static constexpr int kWindowSnapReleaseDip = 20;
 
-enum class HorizontalSnapEdge { None, Left, Right };
-enum class VerticalSnapEdge { None, Top, Bottom };
-
-struct WindowSnapState {
-    HorizontalSnapEdge horizontal = HorizontalSnapEdge::None;
-    VerticalSnapEdge vertical = VerticalSnapEdge::None;
-    int horizontalCursorAnchor = 0;
-    int verticalCursorAnchor = 0;
-    int horizontalSnapCoordinate = 0;
-    int verticalSnapCoordinate = 0;
-    bool suppressHorizontal = false;
-    bool suppressVertical = false;
-};
-
-static WindowSnapState g_windowSnapState{};
-
 static void ResetWindowSnapState() {
-    g_windowSnapState = {};
+    g_viewerWindow.snap = {};
 }
 
 static UINT EffectiveMonitorDpi(HMONITOR monitor, HWND fallbackWindow) {
@@ -2750,43 +2653,17 @@ static UINT EffectiveMonitorDpi(HMONITOR monitor, HWND fallbackWindow) {
     return windowDpi ? windowDpi : USER_DEFAULT_SCREEN_DPI;
 }
 
-static SIZE OuterSizeForClientPixels(int clientWidth, int clientHeight,
-                                     DWORD style, DWORD exStyle, UINT dpi) {
-    RECT rect{0, 0, clientWidth, clientHeight};
-    if (!AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi)) {
-        AdjustWindowRectEx(&rect, style, FALSE, exStyle);
-    }
-    return SIZE{rect.right - rect.left, rect.bottom - rect.top};
-}
-
 static SIZE DesiredClientPixelsForMonitor(HMONITOR monitor) {
     const auto& video = CurrentVideoPreset();
-    if (!g_settings.relativeWindowSize) {
-        return g_settings.pixelPerfect
-                   ? SIZE{video.width, video.height}
-                   : SIZE{1280, 720};
-    }
-
     MONITORINFO info{sizeof(info)};
     if (!monitor || !GetMonitorInfoW(monitor, &info)) {
-        return SIZE{video.width, video.height};
+        return CalculateClientPixels(g_settings, video, SIZE{}, 0);
     }
-    int scale = g_settings.relativeWindowScalePpm;
-    if (scale <= 0) scale = RelativeScaleForMonitor(monitor);
-    const int monitorWidth = info.rcMonitor.right - info.rcMonitor.left;
-    const int monitorHeight = info.rcMonitor.bottom - info.rcMonitor.top;
-    const int maximumWidth = (std::max)(320,
-        MulDiv(monitorWidth, scale, kRelativeScaleUnit));
-    const int maximumHeight = (std::max)(180,
-        MulDiv(monitorHeight, scale, kRelativeScaleUnit));
-    int clientWidth = maximumWidth;
-    int clientHeight = MulDiv(clientWidth, video.height, video.width);
-    if (clientHeight > maximumHeight) {
-        clientHeight = maximumHeight;
-        clientWidth = MulDiv(clientHeight, video.width, video.height);
-    }
-    return SIZE{(std::max)(1, clientWidth),
-                (std::max)(1, clientHeight)};
+    return CalculateClientPixels(
+        g_settings, video,
+        SIZE{info.rcMonitor.right - info.rcMonitor.left,
+             info.rcMonitor.bottom - info.rcMonitor.top},
+        RelativeScaleForMonitor(monitor));
 }
 
 static SIZE InitialClientPixelsForMonitor(HMONITOR monitor) {
@@ -2816,7 +2693,7 @@ static void NormalizeWindowSize(HWND hwnd, bool clampToWorkArea) {
     // When both options are enabled, relative sizing is allowed to change the
     // size programmatically as the window crosses monitors.
     if (!hwnd || !g_settings.pixelPerfect ||
-        g_settings.relativeWindowSize || g_fullscreen) return;
+        g_settings.relativeWindowSize || g_viewerWindow.fullscreen) return;
     RECT current{};
     if (!GetWindowRect(hwnd, &current)) return;
     const HMONITOR currentMonitor =
@@ -2849,9 +2726,6 @@ static void NormalizeWindowSize(HWND hwnd, bool clampToWorkArea) {
     }
 }
 
-static HMONITOR g_relativeMoveMonitor = nullptr;
-static bool g_manualResizeInProgress = false;
-
 static void RememberRelativeScaleFromWindow(HWND hwnd) {
     if (!hwnd || !g_settings.relativeWindowSize ||
         g_settings.pixelPerfect) return;
@@ -2882,7 +2756,7 @@ static void ApplyRelativeSizeForMonitor(HWND hwnd, HMONITOR monitor,
                                         const POINT& cursor,
                                         RECT& movingRect) {
     if (!g_settings.relativeWindowSize || !monitor ||
-        monitor == g_relativeMoveMonitor) {
+        monitor == g_viewerWindow.relativeMoveMonitor) {
         return;
     }
     const int oldWidth = movingRect.right - movingRect.left;
@@ -2906,7 +2780,7 @@ static void ApplyRelativeSizeForMonitor(HWND hwnd, HMONITOR monitor,
     fwprintf(stderr,
              L"[video] monitor-relative move: outer %ld x %ld at %u dpi\n",
              desired.cx, desired.cy, dpi);
-    g_relativeMoveMonitor = monitor;
+    g_viewerWindow.relativeMoveMonitor = monitor;
 }
 
 struct MonitorLookup {
@@ -2971,8 +2845,8 @@ static bool RestoredWindowOrigin(const SIZE& outerSize, POINT& origin) {
 
 static void PersistWindowPosition(HWND hwnd) {
     RECT rect{};
-    if (g_fullscreen && g_haveLastWindowedRect) {
-        rect = g_lastWindowedRect;
+    if (g_viewerWindow.fullscreen && g_viewerWindow.hasLastWindowedRect) {
+        rect = g_viewerWindow.lastWindowedRect;
     } else if (!GetWindowRect(hwnd, &rect)) {
         return;
     }
@@ -2999,7 +2873,7 @@ static void PersistWindowPosition(HWND hwnd) {
 }
 
 static void ApplyWindowEdgeSnap(HWND hwnd, RECT& movingRect) {
-    if (!g_settings.windowSnap || g_fullscreen ||
+    if (!g_settings.windowSnap || g_viewerWindow.fullscreen ||
         (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
         ResetWindowSnapState();
         return;
@@ -3023,105 +2897,105 @@ static void ApplyWindowEdgeSnap(HWND hwnd, RECT& movingRect) {
     const int height = movingRect.bottom - movingRect.top;
     const RECT work = monitorInfo.rcWork;
     bool horizontalReleased = false;
-    if (g_windowSnapState.horizontal == HorizontalSnapEdge::Left) {
+    if (g_viewerWindow.snap.horizontal == HorizontalSnapEdge::Left) {
         const int cursorDelta =
-            cursor.x - g_windowSnapState.horizontalCursorAnchor;
+            cursor.x - g_viewerWindow.snap.horizontalCursorAnchor;
         const bool release = std::abs(cursorDelta) >= releaseDistance;
         if (release) {
-            g_windowSnapState.horizontal = HorizontalSnapEdge::None;
-            g_windowSnapState.suppressHorizontal = true;
+            g_viewerWindow.snap.horizontal = HorizontalSnapEdge::None;
+            g_viewerWindow.snap.suppressHorizontal = true;
             horizontalReleased = true;
         } else {
-            movingRect.left = g_windowSnapState.horizontalSnapCoordinate;
+            movingRect.left = g_viewerWindow.snap.horizontalSnapCoordinate;
             movingRect.right = movingRect.left + width;
         }
-    } else if (g_windowSnapState.horizontal == HorizontalSnapEdge::Right) {
+    } else if (g_viewerWindow.snap.horizontal == HorizontalSnapEdge::Right) {
         const int cursorDelta =
-            cursor.x - g_windowSnapState.horizontalCursorAnchor;
+            cursor.x - g_viewerWindow.snap.horizontalCursorAnchor;
         const bool release = std::abs(cursorDelta) >= releaseDistance;
         if (release) {
-            g_windowSnapState.horizontal = HorizontalSnapEdge::None;
-            g_windowSnapState.suppressHorizontal = true;
+            g_viewerWindow.snap.horizontal = HorizontalSnapEdge::None;
+            g_viewerWindow.snap.suppressHorizontal = true;
             horizontalReleased = true;
         } else {
-            movingRect.right = g_windowSnapState.horizontalSnapCoordinate;
+            movingRect.right = g_viewerWindow.snap.horizontalSnapCoordinate;
             movingRect.left = movingRect.right - width;
         }
     }
 
-    if (g_windowSnapState.horizontal == HorizontalSnapEdge::None) {
+    if (g_viewerWindow.snap.horizontal == HorizontalSnapEdge::None) {
         const bool outsideHorizontalZone =
             std::abs(movingRect.left - work.left) > snapDistance &&
             std::abs(movingRect.right - work.right) > snapDistance;
-        if (g_windowSnapState.suppressHorizontal) {
+        if (g_viewerWindow.snap.suppressHorizontal) {
             if (outsideHorizontalZone) {
-                g_windowSnapState.suppressHorizontal = false;
+                g_viewerWindow.snap.suppressHorizontal = false;
             }
         } else if (!horizontalReleased) {
             if (std::abs(movingRect.left - work.left) <= snapDistance) {
                 movingRect.left = work.left;
                 movingRect.right = movingRect.left + width;
-                g_windowSnapState.horizontal = HorizontalSnapEdge::Left;
-                g_windowSnapState.horizontalCursorAnchor = cursor.x;
-                g_windowSnapState.horizontalSnapCoordinate = work.left;
+                g_viewerWindow.snap.horizontal = HorizontalSnapEdge::Left;
+                g_viewerWindow.snap.horizontalCursorAnchor = cursor.x;
+                g_viewerWindow.snap.horizontalSnapCoordinate = work.left;
             } else if (std::abs(movingRect.right - work.right) <= snapDistance) {
                 movingRect.right = work.right;
                 movingRect.left = movingRect.right - width;
-                g_windowSnapState.horizontal = HorizontalSnapEdge::Right;
-                g_windowSnapState.horizontalCursorAnchor = cursor.x;
-                g_windowSnapState.horizontalSnapCoordinate = work.right;
+                g_viewerWindow.snap.horizontal = HorizontalSnapEdge::Right;
+                g_viewerWindow.snap.horizontalCursorAnchor = cursor.x;
+                g_viewerWindow.snap.horizontalSnapCoordinate = work.right;
             }
         }
     }
 
     bool verticalReleased = false;
-    if (g_windowSnapState.vertical == VerticalSnapEdge::Top) {
+    if (g_viewerWindow.snap.vertical == VerticalSnapEdge::Top) {
         const int cursorDelta =
-            cursor.y - g_windowSnapState.verticalCursorAnchor;
+            cursor.y - g_viewerWindow.snap.verticalCursorAnchor;
         const bool release = std::abs(cursorDelta) >= releaseDistance;
         if (release) {
-            g_windowSnapState.vertical = VerticalSnapEdge::None;
-            g_windowSnapState.suppressVertical = true;
+            g_viewerWindow.snap.vertical = VerticalSnapEdge::None;
+            g_viewerWindow.snap.suppressVertical = true;
             verticalReleased = true;
         } else {
-            movingRect.top = g_windowSnapState.verticalSnapCoordinate;
+            movingRect.top = g_viewerWindow.snap.verticalSnapCoordinate;
             movingRect.bottom = movingRect.top + height;
         }
-    } else if (g_windowSnapState.vertical == VerticalSnapEdge::Bottom) {
+    } else if (g_viewerWindow.snap.vertical == VerticalSnapEdge::Bottom) {
         const int cursorDelta =
-            cursor.y - g_windowSnapState.verticalCursorAnchor;
+            cursor.y - g_viewerWindow.snap.verticalCursorAnchor;
         const bool release = std::abs(cursorDelta) >= releaseDistance;
         if (release) {
-            g_windowSnapState.vertical = VerticalSnapEdge::None;
-            g_windowSnapState.suppressVertical = true;
+            g_viewerWindow.snap.vertical = VerticalSnapEdge::None;
+            g_viewerWindow.snap.suppressVertical = true;
             verticalReleased = true;
         } else {
-            movingRect.bottom = g_windowSnapState.verticalSnapCoordinate;
+            movingRect.bottom = g_viewerWindow.snap.verticalSnapCoordinate;
             movingRect.top = movingRect.bottom - height;
         }
     }
 
-    if (g_windowSnapState.vertical == VerticalSnapEdge::None) {
+    if (g_viewerWindow.snap.vertical == VerticalSnapEdge::None) {
         const bool outsideVerticalZone =
             std::abs(movingRect.top - work.top) > snapDistance &&
             std::abs(movingRect.bottom - work.bottom) > snapDistance;
-        if (g_windowSnapState.suppressVertical) {
+        if (g_viewerWindow.snap.suppressVertical) {
             if (outsideVerticalZone) {
-                g_windowSnapState.suppressVertical = false;
+                g_viewerWindow.snap.suppressVertical = false;
             }
         } else if (!verticalReleased) {
             if (std::abs(movingRect.top - work.top) <= snapDistance) {
                 movingRect.top = work.top;
                 movingRect.bottom = movingRect.top + height;
-                g_windowSnapState.vertical = VerticalSnapEdge::Top;
-                g_windowSnapState.verticalCursorAnchor = cursor.y;
-                g_windowSnapState.verticalSnapCoordinate = work.top;
+                g_viewerWindow.snap.vertical = VerticalSnapEdge::Top;
+                g_viewerWindow.snap.verticalCursorAnchor = cursor.y;
+                g_viewerWindow.snap.verticalSnapCoordinate = work.top;
             } else if (std::abs(movingRect.bottom - work.bottom) <= snapDistance) {
                 movingRect.bottom = work.bottom;
                 movingRect.top = movingRect.bottom - height;
-                g_windowSnapState.vertical = VerticalSnapEdge::Bottom;
-                g_windowSnapState.verticalCursorAnchor = cursor.y;
-                g_windowSnapState.verticalSnapCoordinate = work.bottom;
+                g_viewerWindow.snap.vertical = VerticalSnapEdge::Bottom;
+                g_viewerWindow.snap.verticalCursorAnchor = cursor.y;
+                g_viewerWindow.snap.verticalSnapCoordinate = work.bottom;
             }
         }
     }
@@ -3129,7 +3003,7 @@ static void ApplyWindowEdgeSnap(HWND hwnd, RECT& movingRect) {
 
 static void ConstrainWindowRectToVideoAspect(HWND hwnd, RECT& sizingRect,
                                              UINT sizingEdge) {
-    if (!hwnd || g_fullscreen || g_settings.pixelPerfect) return;
+    if (!hwnd || g_viewerWindow.fullscreen || g_settings.pixelPerfect) return;
     const auto& video = CurrentVideoPreset();
     if (video.width <= 0 || video.height <= 0) return;
 
@@ -3261,7 +3135,7 @@ static LRESULT CALLBACK VideoHostSubclassProc(
     UINT_PTR, DWORD_PTR) {
     if (msg == WM_NCHITTEST) {
         const HWND parent = GetParent(hwnd);
-        if (parent && g_settings.borderlessWindow && !g_fullscreen) {
+        if (parent && g_settings.borderlessWindow && !g_viewerWindow.fullscreen) {
             // Let the same-thread parent perform the hit test. Returning an
             // edge code from the child would try to resize the child instead.
             return HTTRANSPARENT;
@@ -3274,33 +3148,33 @@ static LRESULT CALLBACK VideoHostSubclassProc(
 }
 
 static void ToggleFullscreen(HWND hwnd, bool automaticStartup = false) {
-    if (!g_fullscreen) {
-        GetWindowRect(hwnd, &g_lastWindowedRect);
-        g_haveLastWindowedRect = true;
-        g_prevStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        GetWindowPlacement(hwnd, &g_prevPlacement);
+    if (!g_viewerWindow.fullscreen) {
+        GetWindowRect(hwnd, &g_viewerWindow.lastWindowedRect);
+        g_viewerWindow.hasLastWindowedRect = true;
+        g_viewerWindow.previousStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        GetWindowPlacement(hwnd, &g_viewerWindow.previousPlacement);
 
         MONITORINFO mi{ sizeof(mi) };
         GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
 
-        SetWindowLongPtrW(hwnd, GWL_STYLE, g_prevStyle & ~WS_OVERLAPPEDWINDOW);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, g_viewerWindow.previousStyle & ~WS_OVERLAPPEDWINDOW);
         SetWindowPos(hwnd, HWND_TOP,
                      mi.rcMonitor.left, mi.rcMonitor.top,
                      mi.rcMonitor.right - mi.rcMonitor.left,
                      mi.rcMonitor.bottom - mi.rcMonitor.top,
                      SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
         ShowCursor(FALSE);
-        g_fullscreen = true;
-        g_autoFullscreen = automaticStartup;
+        g_viewerWindow.fullscreen = true;
+        g_viewerWindow.autoFullscreen = automaticStartup;
     } else {
-        SetWindowLongPtrW(hwnd, GWL_STYLE, g_prevStyle);
-        SetWindowPlacement(hwnd, &g_prevPlacement);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, g_viewerWindow.previousStyle);
+        SetWindowPlacement(hwnd, &g_viewerWindow.previousPlacement);
         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                      SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE |
                      SWP_NOZORDER | SWP_NOOWNERZORDER);
         ShowCursor(TRUE);
-        g_fullscreen = false;
-        g_autoFullscreen = false;
+        g_viewerWindow.fullscreen = false;
+        g_viewerWindow.autoFullscreen = false;
     }
 }
 
@@ -3700,8 +3574,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
 
     case WM_SIZING:
-        if (lParam && !g_fullscreen && !g_settings.pixelPerfect) {
-            g_manualResizeInProgress = true;
+        if (lParam && !g_viewerWindow.fullscreen && !g_settings.pixelPerfect) {
+            g_viewerWindow.manualResizeInProgress = true;
             ConstrainWindowRectToVideoAspect(
                 hwnd, *reinterpret_cast<RECT*>(lParam),
                 static_cast<UINT>(wParam));
@@ -3723,7 +3597,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_GETDPISCALEDSIZE:
         if ((g_settings.pixelPerfect || g_settings.relativeWindowSize) &&
-            !g_fullscreen && lParam) {
+            !g_viewerWindow.fullscreen && lParam) {
             const UINT pendingDpi = static_cast<UINT>(wParam);
             POINT cursor{};
             GetCursorPos(&cursor);
@@ -3741,7 +3615,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_DPICHANGED:
         if ((g_settings.pixelPerfect || g_settings.relativeWindowSize) &&
-            !g_fullscreen) {
+            !g_viewerWindow.fullscreen) {
             const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
             fwprintf(stderr,
                      L"[video] DPI changed: %u dpi, suggested outer %ld x %ld\n",
@@ -3757,8 +3631,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_ENTERSIZEMOVE:
         ResetWindowSnapState();
-        g_manualResizeInProgress = false;
-        g_relativeMoveMonitor =
+        g_viewerWindow.manualResizeInProgress = false;
+        g_viewerWindow.relativeMoveMonitor =
             MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         return 0;
 
@@ -3779,16 +3653,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_EXITSIZEMOVE:
         ResetWindowSnapState();
-        g_relativeMoveMonitor = nullptr;
-        if (g_manualResizeInProgress) {
+        g_viewerWindow.relativeMoveMonitor = nullptr;
+        if (g_viewerWindow.manualResizeInProgress) {
             RememberRelativeScaleFromWindow(hwnd);
         }
-        g_manualResizeInProgress = false;
+        g_viewerWindow.manualResizeInProgress = false;
         NormalizeWindowSize(hwnd, true);
         return 0;
 
     case WM_NCHITTEST:
-        if (g_settings.borderlessWindow && !g_fullscreen) {
+        if (g_settings.borderlessWindow && !g_viewerWindow.fullscreen) {
             return BorderlessHitTest(hwnd, lParam);
         }
         break;
@@ -3807,10 +3681,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         if (wParam == VK_ESCAPE) {
-            if (g_fullscreen && !g_autoFullscreen) {
+            if (g_viewerWindow.fullscreen && !g_viewerWindow.autoFullscreen) {
                 ToggleFullscreen(hwnd);
             } else {
-                if (g_fullscreen) ShowCursor(TRUE);
+                if (g_viewerWindow.fullscreen) ShowCursor(TRUE);
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             return 0;
@@ -3834,13 +3708,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_CLOSE:
         PersistWindowPosition(hwnd);
-        g_windowPositionPersisted = true;
+        g_viewerWindow.windowPositionPersisted = true;
         DestroyWindow(hwnd);
         return 0;
 
     case WM_DESTROY:
         KillTimer(hwnd, 1);
-        if (!g_windowPositionPersisted) PersistWindowPosition(hwnd);
+        if (!g_viewerWindow.windowPositionPersisted) PersistWindowPosition(hwnd);
         g_settings.volumePercent =
             g_volumePercent.load(std::memory_order_acquire);
         SaveSettings(g_settings);
@@ -3891,14 +3765,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
         g_underruns, g_audioTrackingStartMs, g_overlayGeneration});
     g_activeWasapiRenderer = &wasapiRenderer;
     g_volumePercent.store(g_settings.volumePercent, std::memory_order_release);
-    const bool smokeTest = commandLine &&
-        wcsstr(commandLine, L"--smoke-test") != nullptr;
-    const bool longSmokeTest = commandLine &&
-        wcsstr(commandLine, L"--smoke-test-60") != nullptr;
-    const bool overlaySmokeTest = commandLine &&
-        wcsstr(commandLine, L"--smoke-test-overlay") != nullptr;
-    const bool forceSettings = commandLine &&
-        wcsstr(commandLine, L"--force-settings") != nullptr;
+    const LaunchOptions launchOptions = ParseLaunchOptions(commandLine);
+    const bool smokeTest = launchOptions.smokeTest;
+    const bool longSmokeTest = launchOptions.longSmokeTest;
+    const bool overlaySmokeTest = launchOptions.overlaySmokeTest;
     if (overlaySmokeTest) {
         g_osdVisible.store(true, std::memory_order_release);
         g_volumeHudUntilMs.store(GetTickCount64() + 20'000,
@@ -3907,8 +3777,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine, int show) {
     }
     const bool shiftLaunch = !smokeTest &&
         (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-    const bool showStartupSettings = !smokeTest &&
-        (forceSettings || shiftLaunch || !g_settings.skipStartupSettings);
+    const bool showStartupSettings = ShouldShowStartupSettings(
+        launchOptions, shiftLaunch, g_settings.skipStartupSettings);
     if (showStartupSettings && !ShowSettingsDialog(hInst)) return 0;
 
     // Allocate a console for prototype diagnostics.
