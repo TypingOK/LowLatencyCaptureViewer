@@ -9,7 +9,7 @@ AVerMedia GC573를 기준으로 개발·검증했습니다. 다른 DirectShow �
 
 mpv, FFmpeg, 서드파티 코덱 팩, 별도 실행 파일은 필요하지 않습니다.
 
-> **v1.2.0:** 선택 가능한 오디오 전용 모니터링, 크기 조절 가능한 믹서, 숫자형
+> **v1.1.0-alpha:** 선택 가능한 오디오 전용 모니터링, 크기 조절 가능한 믹서, 숫자형
 > L/R dBFS 피크, 앱 내부 지연
 > 진단과 용량 제한 공통 로그를 추가했습니다. v1.1.0의 30 fps, 정수 배율
 > Pixel-perfect 전체화면, F5 1:1 복원과 MJPEG 모드도 유지합니다.
@@ -49,11 +49,11 @@ GC573가 테스트·권장 장치입니다. 다른 장치는 실험적입니다.
 
 ## 설치 및 실행
 
-1. `LowLatencyCaptureViewer_v1.2.0_Setup.exe`를 실행하고 설치합니다.
+1. `LowLatencyCaptureViewer_v1.1.0-alpha_Setup.exe`를 실행하고 설치합니다.
 2. 시작 메뉴의 **Low Latency Capture Viewer** 또는 설치된 실행 파일을
    실행합니다.
 
-포터블판 `LowLatencyCaptureViewer_v1.2.0_x64.zip`도 함께 제공합니다. 원하는
+포터블판 `LowLatencyCaptureViewer_v1.1.0-alpha_x64.zip`도 함께 제공합니다. 원하는
 폴더에 압축을 풀고 `LowLatencyCaptureViewer.exe`를 실행하면 됩니다.
 
 설정과 진단 로그는 사용자별로

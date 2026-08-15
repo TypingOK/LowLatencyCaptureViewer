@@ -1,7 +1,7 @@
-Low Latency Capture Viewer v1.2.0 x64 (continued from the v0.14.2 rework)
+Low Latency Capture Viewer v1.1.0-alpha x64 (continued from the v0.14.2 rework)
 
-v1.2.0 audio mixer UI simplification
-------------------------------------
+v1.1.0-alpha audio mixer UI simplification
+------------------------------------------
 - Removed the spectrum analyzer, callback observation tap, FFT, and painted
   spectrum/peak bars. The capture callback now proceeds directly to the single
   PCM ring after its existing statistics updates.

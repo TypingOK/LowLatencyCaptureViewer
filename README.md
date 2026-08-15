@@ -10,7 +10,7 @@ are supported experimentally.
 
 No mpv, FFmpeg, third-party codec pack, or companion executable is required.
 
-> **v1.2.0:** Adds selectable audio-only monitoring with a resizable mixer,
+> **v1.1.0-alpha:** Adds selectable audio-only monitoring with a resizable mixer,
 > numeric L/R dBFS peaks, app-internal latency diagnostics, and bounded shared logs. It retains v1.1.0's
 > 30 fps, integer-scaled pixel-perfect fullscreen, F5 1:1 restore, and MJPEG mode.
 
@@ -49,11 +49,11 @@ automatic device reconnect are not supported.
 
 ## Install and run
 
-1. Run `LowLatencyCaptureViewer_v1.2.0_Setup.exe` and follow the wizard.
+1. Run `LowLatencyCaptureViewer_v1.1.0-alpha_Setup.exe` and follow the wizard.
 2. Launch **Low Latency Capture Viewer** from the Start menu or the installed
    executable.
 
-A portable `LowLatencyCaptureViewer_v1.2.0_x64.zip` is also available. Extract
+A portable `LowLatencyCaptureViewer_v1.1.0-alpha_x64.zip` is also available. Extract
 it anywhere and run `LowLatencyCaptureViewer.exe`.
 
 Settings and diagnostic logs are stored per user in

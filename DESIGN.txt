@@ -1,4 +1,4 @@
-Low Latency Capture Viewer v1.2.0 design (continued from v0.14.2)
+Low Latency Capture Viewer v1.1.0-alpha design (continued from v0.14.2)
 
 v1.0.1 language selection
 -------------------------
@@ -272,8 +272,8 @@ v0.15 selection boundary
 Remaining boundary: one system-memory-to-D3D11 transfer enforced by the GC573
 DirectShow filter's allocator policy.
 
-Audio-only composition (v1.2.0)
---------------------------------
+Audio-only composition (v1.1.0-alpha)
+---------------------------------------
 - Settings selects VideoAndAudio or AudioOnly without rewriting saved video or
   window fields. Both modes preflight and runtime share the same effective
   source selection, named-audio-pin preference, fallback, and 48 kHz compatible

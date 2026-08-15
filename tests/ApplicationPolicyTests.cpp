@@ -1,10 +1,12 @@
 #include "app/ApplicationPolicy.h"
 #include <cstdlib>
+#include <string_view>
 void Require(bool value) {
   if (!value)
     std::abort();
 }
 int wmain() {
+  Require(std::wstring_view(kAppVersionLabel) == L"v1.1.0-alpha");
   Require(StartupSurfaceFor(RunMode::VideoAndAudio) == StartupSurface::Viewer);
   Require(StartupSurfaceFor(RunMode::AudioOnly) == StartupSurface::AudioMixer);
   Require(RequiresVideoHost(RunMode::VideoAndAudio));

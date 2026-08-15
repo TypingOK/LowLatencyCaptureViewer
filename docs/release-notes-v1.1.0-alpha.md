@@ -1,4 +1,4 @@
-# Release notes v1.2.0
+# Release notes v1.1.0-alpha
 
 ## Selectable audio-only monitoring
 
