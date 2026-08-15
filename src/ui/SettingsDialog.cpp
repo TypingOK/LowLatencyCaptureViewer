@@ -1,6 +1,5 @@
 #include "ui/SettingsDialog.h"
 #include "ui/AudioOnlyHelp.h"
-#include "app/ApplicationPolicy.h"
 #include "ui/SettingsDialogState.h"
 #include "app/AppTypes.h"
 #include "app/ApplicationPolicy.h"
@@ -88,12 +87,12 @@ static int SettingsPixels(int dips, UINT dpi) {
 }
 
 static constexpr int kSettingsClientWidthDip = 950;
-static constexpr int kSettingsAdvancedClientHeightDip = 640;
+static constexpr int kSettingsClientHeightDip = 640;
 
 static SIZE SettingsDialogOuterSize(HWND hwnd, UINT dpi,
                                     const SettingsDialogState*) {
     RECT rect{0, 0, SettingsPixels(kSettingsClientWidthDip, dpi),
-              SettingsPixels(kSettingsAdvancedClientHeightDip, dpi)};
+              SettingsPixels(kSettingsClientHeightDip,dpi)};
     const DWORD style =
         static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
     const DWORD exStyle =
@@ -199,8 +198,8 @@ static void LayoutSettingsControls(SettingsDialogState* state, UINT dpi) {
     PlaceSettingsControl(state->windowSnapCheck, 505, snapY, 420, 28, dpi);
     PlaceSettingsControl(state->saveLogCheck, 505, 524, 420, 28, dpi);
     PlaceSettingsControl(state->showConsoleCheck, 505, 558, 420, 28, dpi);
-    PlaceSettingsControl(state->startButton, 745, 590, 80, 30, dpi);
-    PlaceSettingsControl(state->cancelButton, 835, 590, 80, 30, dpi);
+    SetWindowPos(state->startButton,nullptr,modeRow.start.left,modeRow.start.top,modeRow.start.right-modeRow.start.left,modeRow.start.bottom-modeRow.start.top,SWP_NOZORDER|SWP_NOACTIVATE);
+    SetWindowPos(state->cancelButton,nullptr,modeRow.cancel.left,modeRow.cancel.top,modeRow.cancel.right-modeRow.cancel.left,modeRow.cancel.bottom-modeRow.cancel.top,SWP_NOZORDER|SWP_NOACTIVATE);
 }
 
 static void SetSettingsControlVisible(HWND control, bool visible) {
@@ -225,7 +224,7 @@ static void UpdateWindowBehaviorVisibility(SettingsDialogState* state) {
     const bool relativeSize = state->relativeSizeCheck &&
         SendMessageW(state->relativeSizeCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
-    // These are everyday window-behavior preferences, not advanced tuning.
+    // These window-behavior preferences remain visible in the full layout.
     // Only show the caveat when the currently selected combination needs it.
     SetSettingsControlVisible(state->relativeSizeCheck, true);
     SetSettingsControlVisible(state->borderlessCheck, true);
@@ -1700,7 +1699,7 @@ bool ShowSettingsDialog(HINSTANCE hInst, AppSettings& settings,
     const DWORD settingsExStyle = WS_EX_DLGMODALFRAME;
     RECT settingsRect{0, 0,
                       SettingsPixels(kSettingsClientWidthDip, settingsDpi),
-                      SettingsPixels(kSettingsAdvancedClientHeightDip,settingsDpi)};
+                      SettingsPixels(kSettingsClientHeightDip,settingsDpi)};
     AdjustWindowRectExForDpi(&settingsRect, settingsStyle, FALSE,
                              settingsExStyle, settingsDpi);
     const SIZE settingsOuter{settingsRect.right - settingsRect.left,
