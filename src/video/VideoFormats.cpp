@@ -6,12 +6,40 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <dvdmedia.h>
 
 namespace {
 template<class T>
 void SafeRelease(T*& value) {
     if (value) { value->Release(); value = nullptr; }
+}
+
+bool SetVideoFrameDuration(AM_MEDIA_TYPE* mediaType, REFERENCE_TIME duration) {
+    if (!mediaType || duration <= 0) return false;
+    if (mediaType->formattype == FORMAT_VideoInfo2 && mediaType->cbFormat >= sizeof(VIDEOINFOHEADER2)) {
+        reinterpret_cast<VIDEOINFOHEADER2*>(mediaType->pbFormat)->AvgTimePerFrame = duration;
+        return true;
+    }
+    if (mediaType->formattype == FORMAT_VideoInfo && mediaType->cbFormat >= sizeof(VIDEOINFOHEADER)) {
+        reinterpret_cast<VIDEOINFOHEADER*>(mediaType->pbFormat)->AvgTimePerFrame = duration;
+        return true;
+    }
+    if (mediaType->formattype == FORMAT_MPEG2Video &&
+        mediaType->cbFormat >= FIELD_OFFSET(MPEG2VIDEOINFO, dwSequenceHeader)) {
+        reinterpret_cast<MPEG2VIDEOINFO*>(mediaType->pbFormat)->hdr.AvgTimePerFrame = duration;
+        return true;
+    }
+    return false;
+}
+
+REFERENCE_TIME FrameDurationForRate(int fps) { return fps > 0 ? (10'000'000 + fps / 2) / fps : 0; }
+
+bool FrameRateAllowedByCaps(const VIDEO_STREAM_CONFIG_CAPS& caps, int fps) {
+    const REFERENCE_TIME duration = FrameDurationForRate(fps);
+    if (duration <= 0 || caps.MinFrameInterval <= 0 || caps.MaxFrameInterval <= 0) return false;
+    return duration >= std::min(caps.MinFrameInterval, caps.MaxFrameInterval) &&
+           duration <= std::max(caps.MinFrameInterval, caps.MaxFrameInterval);
 }
 }
 
@@ -97,10 +125,17 @@ HRESULT ConfigureVideoPin(IPin* videoPin, int wantedWidth,
         VideoPixelFormat format = VideoPixelFormat::Nv12;
         const bool details = VideoFormatDetails(candidate, width, height,
                                                 duration, bytes, &format);
-        const int fps = duration > 0
+        VIDEO_STREAM_CONFIG_CAPS streamCaps{};
+        std::memcpy(&streamCaps, caps.data(), sizeof(streamCaps));
+        int fps = duration > 0
                             ? static_cast<int>((10'000'000 + duration / 2) /
                                                duration)
                             : 0;
+        if (wantedFps == 30 && fps != wantedFps &&
+            FrameRateAllowedByCaps(streamCaps, wantedFps) &&
+            SetVideoFrameDuration(candidate, FrameDurationForRate(wantedFps))) {
+            fps = wantedFps;
+        }
         // Compressed capture is opt-in. Auto preserves the original raw
         // NV12/YUY2 path even when the device advertises alternatives.
         const bool formatMatches = wantedFormat == VideoPixelFormat::Auto
@@ -134,9 +169,7 @@ HRESULT ConfigureVideoPin(IPin* videoPin, int wantedWidth,
                     case VideoPixelFormat::Nv12: return 0;
                     case VideoPixelFormat::Yuy2: return 1;
                     case VideoPixelFormat::Mjpeg: return 2;
-                    case VideoPixelFormat::H264: return 3;
-                    case VideoPixelFormat::Mpeg4: return 4;
-                    default: return 5;
+                    default: return 3;
                     }
                 };
                 return rank(a.format) < rank(b.format);
@@ -232,6 +265,8 @@ std::vector<PixelFormatSupport> ProbePixelFormats(
         AM_MEDIA_TYPE* mediaType = nullptr;
         if (FAILED(config->GetStreamCaps(i, &mediaType, caps.data())) ||
             !mediaType) continue;
+        VIDEO_STREAM_CONFIG_CAPS streamCaps{};
+        if (capBytes >= static_cast<int>(sizeof(streamCaps))) std::memcpy(&streamCaps, caps.data(), sizeof(streamCaps));
         int candidateWidth = 0;
         int candidateHeight = 0;
         REFERENCE_TIME duration = 0;
@@ -252,6 +287,12 @@ std::vector<PixelFormatSupport> ProbePixelFormats(
             if (!duplicate) {
                 result.push_back({format, fps});
             }
+            if (fps != 30 && FrameRateAllowedByCaps(streamCaps, 30) &&
+                !std::any_of(result.begin(), result.end(), [format](const PixelFormatSupport& support) {
+                    return support.format == format && support.selectedFps == 30;
+                })) {
+                result.push_back({format, 30});
+            }
         }
         DeleteMediaType(mediaType);
     }
@@ -264,9 +305,7 @@ std::vector<PixelFormatSupport> ProbePixelFormats(
                           case VideoPixelFormat::Nv12: return 0;
                           case VideoPixelFormat::Yuy2: return 1;
                           case VideoPixelFormat::Mjpeg: return 2;
-                          case VideoPixelFormat::H264: return 3;
-                          case VideoPixelFormat::Mpeg4: return 4;
-                          default: return 5;
+                          default: return 3;
                           }
                       };
                       return rank(left.format) < rank(right.format);

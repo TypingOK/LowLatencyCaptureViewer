@@ -30,8 +30,6 @@ const wchar_t* PixelFormatValue(VideoPixelFormat format) {
     case VideoPixelFormat::Nv12: return L"NV12";
     case VideoPixelFormat::Yuy2: return L"YUY2";
     case VideoPixelFormat::Mjpeg: return L"MJPEG";
-    case VideoPixelFormat::H264: return L"H.264";
-    case VideoPixelFormat::Mpeg4: return L"MPEG-4";
     default: return L"Auto";
     }
 }
@@ -122,8 +120,7 @@ AppSettings LoadSettingsFrom(const std::wstring& path) {
     settings.pixelFormat = _wcsicmp(pixelFormat, L"NV12") == 0 ? VideoPixelFormat::Nv12 :
         _wcsicmp(pixelFormat, L"YUY2") == 0 ? VideoPixelFormat::Yuy2 :
         _wcsicmp(pixelFormat, L"MJPEG") == 0 ? VideoPixelFormat::Mjpeg :
-        (_wcsicmp(pixelFormat, L"H.264") == 0 || _wcsicmp(pixelFormat, L"H264") == 0) ? VideoPixelFormat::H264 :
-        (_wcsicmp(pixelFormat, L"MPEG-4") == 0 || _wcsicmp(pixelFormat, L"MP4V") == 0) ? VideoPixelFormat::Mpeg4 : VideoPixelFormat::Auto;
+        VideoPixelFormat::Auto;
     const int savedFrameRate = static_cast<int>(wcstol(frameRate, nullptr, 10));
     settings.videoFrameRate = savedFrameRate > 0 ? savedFrameRate : 0;
     settings.saveLog = IsOne(saveLog);

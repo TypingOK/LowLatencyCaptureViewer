@@ -27,6 +27,7 @@ add_executable(LowLatencyCaptureViewer
     src/video/CompressedDecoder.cpp
     src/video/D3D11Renderer.cpp
     src/video/VideoFormats.cpp
+    src/video/OutputLayout.cpp
     src/ui/WindowSizing.cpp
     src/ui/SettingsDialog.cpp
     src/ui/ViewerWindow.cpp
@@ -141,6 +142,15 @@ if (BUILD_TESTING)
         target_compile_options(WindowSizingTests PRIVATE /W4 /EHsc /permissive- /utf-8)
     endif()
     add_test(NAME WindowSizingTests COMMAND WindowSizingTests)
+
+    add_executable(OutputLayoutTests tests/OutputLayoutTests.cpp src/video/OutputLayout.cpp)
+    target_include_directories(OutputLayoutTests PRIVATE src)
+    set_target_properties(OutputLayoutTests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(OutputLayoutTests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MSVC)
+        target_compile_options(OutputLayoutTests PRIVATE /W4 /EHsc /permissive- /utf-8)
+    endif()
+    add_test(NAME OutputLayoutTests COMMAND OutputLayoutTests)
 
     add_executable(ApplicationTests tests/ApplicationTests.cpp src/app/LaunchOptions.cpp)
     target_include_directories(ApplicationTests PRIVATE src)

@@ -662,12 +662,13 @@ static VideoPixelFormat SelectedPixelFormat(
                            : static_cast<VideoPixelFormat>(value);
 }
 
-static bool HasRawLowLatencyVideoFormat(
+static bool HasRealtimeRawVideoFormat(
     const std::vector<PixelFormatSupport>& formats) {
     return std::any_of(formats.begin(), formats.end(),
                        [](const PixelFormatSupport& support) {
-                           return support.format == VideoPixelFormat::Nv12 ||
-                                  support.format == VideoPixelFormat::Yuy2;
+                           return (support.format == VideoPixelFormat::Nv12 ||
+                                   support.format == VideoPixelFormat::Yuy2) &&
+                                  support.selectedFps >= 30;
                        });
 }
 
@@ -691,14 +692,12 @@ static void UpdateVideoCapabilityStatus(SettingsDialogState* state) {
         message = UI_TEXT(L"지원 모드 없음: 다른 장치 또는 해상도를 선택하세요.");
     } else {
         message = UI_TEXT(L"자동 인식: ");
-        const bool rawAvailable = HasRawLowLatencyVideoFormat(
+        const bool rawAvailable = HasRealtimeRawVideoFormat(
             state->pixelFormats);
         bool firstFormat = true;
         for (const auto format : {VideoPixelFormat::Nv12,
                                   VideoPixelFormat::Yuy2,
-                                  VideoPixelFormat::Mjpeg,
-                                  VideoPixelFormat::H264,
-                                  VideoPixelFormat::Mpeg4}) {
+                                  VideoPixelFormat::Mjpeg}) {
             if (rawAvailable && IsCompressedVideoFormat(format)) continue;
             std::vector<int> frameRates;
             for (const auto& support : state->pixelFormats) {
@@ -813,12 +812,10 @@ static void PopulatePixelFormatCombo(SettingsDialogState* state) {
                  static_cast<WPARAM>(autoIndex),
                  static_cast<LPARAM>(VideoPixelFormat::Auto));
     LRESULT selectedIndex = autoIndex;
-    const bool rawAvailable = HasRawLowLatencyVideoFormat(state->pixelFormats);
+    const bool rawAvailable = HasRealtimeRawVideoFormat(state->pixelFormats);
     for (const auto format : {VideoPixelFormat::Nv12,
                               VideoPixelFormat::Yuy2,
-                              VideoPixelFormat::Mjpeg,
-                              VideoPixelFormat::H264,
-                              VideoPixelFormat::Mpeg4}) {
+                              VideoPixelFormat::Mjpeg}) {
         if (rawAvailable && IsCompressedVideoFormat(format)) continue;
         const bool available = std::any_of(
             state->pixelFormats.begin(), state->pixelFormats.end(),
@@ -830,11 +827,7 @@ static void PopulatePixelFormatCombo(SettingsDialogState* state) {
             ? L"NV12 8-bit 4:2:0"
             : format == VideoPixelFormat::Yuy2
                 ? L"YUY2 8-bit 4:2:2"
-                : format == VideoPixelFormat::Mjpeg
-                        ? UI_TEXT(L"MJPEG (실험적 압축 호환)")
-                        : format == VideoPixelFormat::H264
-                            ? UI_TEXT(L"H.264 / AVC (실험적 압축 호환)")
-                            : UI_TEXT(L"MPEG-4 (실험적 압축 호환)");
+                : UI_TEXT(L"MJPEG (실험적 압축 호환)");
         const LRESULT index = SendMessageW(
             state->pixelFormatCombo, CB_ADDSTRING, 0,
             reinterpret_cast<LPARAM>(label));
@@ -1775,4 +1768,3 @@ bool ShowSettingsDialog(HINSTANCE hInst, AppSettings& settings,
     for (HFONT font : state.uiFonts) DeleteObject(font);
     return state.accepted;
 }
-

@@ -42,6 +42,9 @@ struct ApplicationRuntime {
     WasapiRenderer*& activeWasapiRenderer;
     HWND& videoHost;
     ViewerWindowState& viewerWindow;
+    std::atomic<bool>& fullscreen;
+    std::atomic<uint64_t>& outputConfigurationGeneration;
+    std::atomic<TransientHudContent>& transientHudContent;
 };
 
 int RunApplication(HINSTANCE instance, PCWSTR commandLine, int show,

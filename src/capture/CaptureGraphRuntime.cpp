@@ -75,6 +75,7 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
     const wchar_t* initializationStage = L"create DirectShow graph";
     D3D11Renderer renderer({runtime.settings, runtime.osdVisible, runtime.overlayGeneration,
                             runtime.overlayRenderedFrames, runtime.volumeHudUntilMs,
+                            runtime.transientHudContent, runtime.fullscreen, runtime.outputConfigurationGeneration,
                             runtime.volumePercent, runtime.isEnglishUi,
                             runtime.buildRuntimeOsdText});
     CompressedDecoder compressedDecoder;
@@ -361,6 +362,15 @@ bool RunCaptureGraph(HWND host, CaptureGraphRuntime& runtime) {
             }
             IMediaSample* videoSample = latest.Take(arrivalUs);
             if (!videoSample) continue;
+            if (renderer.outputConfigurationChanged()) {
+                hr = renderer.initialize(host, preset.width, preset.height,
+                                         configuredFps, rendererInputFormat);
+                if (FAILED(hr) && !recoverRenderer(L"D3D11 output resize", hr)) {
+                    videoSample->Release(); initialized = false; break;
+                }
+                hr = S_OK;
+                runtime.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
+            }
             BYTE* sampleData = nullptr;
             IMFMediaBuffer* decodedBuffer = nullptr;
             if (compressedVideo) {

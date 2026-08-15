@@ -82,7 +82,7 @@ int wmain() {
     expected.presentationMode = PresentationMode::VSync;
     expected.scalingMode = ScalingMode::Sharp;
     expected.videoPreset = VideoPreset::R3840x2160;
-    expected.pixelFormat = VideoPixelFormat::Mpeg4;
+    expected.pixelFormat = VideoPixelFormat::Mjpeg;
     expected.videoFrameRate = 60;
     expected.captureDeviceId = L"video-device-id";
     expected.captureAudioDeviceId = L"capture-audio-device-id";
@@ -117,6 +117,11 @@ int wmain() {
     REQUIRE(positioned.windowX == -140);
     REQUIRE(positioned.windowY == 280);
     REQUIRE(positioned.monitorDevice == L"\\\\.\\DISPLAY9");
+
+    REQUIRE(WritePrivateProfileStringW(L"Video", L"PixelFormat", L"H.264", path.c_str()) != 0);
+    REQUIRE(LoadSettingsFrom(path).pixelFormat == VideoPixelFormat::Auto);
+    REQUIRE(WritePrivateProfileStringW(L"Video", L"PixelFormat", L"MP4V", path.c_str()) != 0);
+    REQUIRE(LoadSettingsFrom(path).pixelFormat == VideoPixelFormat::Auto);
 
     return 0;
 }

@@ -19,6 +19,9 @@ struct CaptureGraphRuntime {
     std::atomic<uint64_t>& overlayGeneration;
     std::atomic<uint64_t>& overlayRenderedFrames;
     std::atomic<uint64_t>& volumeHudUntilMs;
+    std::atomic<TransientHudContent>& transientHudContent;
+    std::atomic<bool>& fullscreen;
+    std::atomic<uint64_t>& outputConfigurationGeneration;
     std::atomic<int>& volumePercent;
     std::atomic<int>& activePixelFormat;
     std::atomic<UINT32>& videoStride;

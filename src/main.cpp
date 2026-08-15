@@ -124,8 +124,6 @@ const wchar_t* UiText(const wchar_t* korean) {
         {L"지원 포맷 없음", L"No supported format"},
         {L"자동 선택 (NV12 우선 · 권장)", L"Auto select (NV12 first · recommended)"},
         {L"MJPEG (실험적 압축 호환)", L"MJPEG (experimental compressed compatibility)"},
-        {L"H.264 / AVC (실험적 압축 호환)", L"H.264 / AVC (experimental compressed compatibility)"},
-        {L"MPEG-4 (실험적 압축 호환)", L"MPEG-4 (experimental compressed compatibility)"},
         {L"오디오 출력 모드", L"Audio output mode"},
         {L"WASAPI Shared (호환성 우선 · 권장)", L"WASAPI Shared (compatibility · recommended)"},
         {L"WASAPI Exclusive (지연 최소화 · 장치 독점)", L"WASAPI Exclusive (minimum latency · exclusive device)"},
@@ -740,6 +738,8 @@ bool AdjustVolumeFromWheel(HWND root, WPARAM wParam, LPARAM lParam) {
     g_app.volumePercent.store(adjusted, std::memory_order_release);
     if (g_app.activeWasapiRenderer) g_app.activeWasapiRenderer->SetVolume(adjusted);
     g_app.settings.volumePercent = adjusted;
+    g_app.transientHudContent.store(TransientHudContent::Volume,
+                                    std::memory_order_release);
     g_app.volumeHudUntilMs.store(GetTickCount64() + 1200,
                              std::memory_order_release);
     g_app.overlayGeneration.fetch_add(1, std::memory_order_relaxed);
@@ -886,6 +886,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             ToggleFullscreen(hwnd);
             return 0;
         }
+        if (wParam == VK_F5) {
+            SendMessageW(hwnd, WM_RESTORE_ONE_TO_ONE, 0, 0);
+            return 0;
+        }
         if (wParam == VK_ESCAPE) {
             if (g_app.viewerWindow.fullscreen && !g_app.viewerWindow.autoFullscreen) {
                 ToggleFullscreen(hwnd);
@@ -910,6 +914,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         // window has closed and their threads have joined.
         g_app.restartToSettings.store(true, std::memory_order_release);
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        return 0;
+
+    case WM_RESTORE_ONE_TO_ONE:
+        RestoreOneToOneWindow(hwnd);
         return 0;
 
     case WM_CLOSE:
@@ -959,6 +967,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine,
         g_app.settings, g_app.ring, g_app.running, g_app.captureAudioAvailable,
         g_app.captureFailureHr, g_app.directVideoActive, g_app.osdVisible,
         g_app.overlayGeneration, g_app.overlayRenderedFrames, g_app.volumeHudUntilMs,
+        g_app.transientHudContent, g_app.fullscreen, g_app.outputConfigurationGeneration,
         g_app.volumePercent, g_app.activePixelFormat, g_app.videoStride,
         g_app.videoConfiguredFps, g_app.videoTearing, g_app.videoAppLatencyUs,
         g_app.videoCapturedFrames, g_app.videoPresentedFrames, g_app.videoReplacedFrames,
@@ -980,6 +989,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR commandLine,
         g_app.audioUnderrunFrames, g_app.audioOverrunFrames, g_app.audioLastUnderrunMs,
         g_app.audioLatePacketUnderruns, g_app.audioResamplerUnderruns,
         g_app.defaultAudioEndpointGeneration, g_app.underruns,
-        g_app.activeWasapiRenderer, g_app.videoHost, g_app.viewerWindow};
+        g_app.activeWasapiRenderer, g_app.videoHost, g_app.viewerWindow,
+        g_app.fullscreen, g_app.outputConfigurationGeneration, g_app.transientHudContent};
     return RunApplication(hInst, commandLine, show, runtime);
 }

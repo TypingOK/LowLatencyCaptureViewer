@@ -18,13 +18,25 @@ int RelativeScaleForMonitor(HMONITOR monitor);
 namespace {
 AppSettings* viewerSettings = nullptr;
 ViewerWindowState* viewerState = nullptr;
+std::atomic<bool>* fullscreenState = nullptr;
+std::atomic<uint64_t>* outputGeneration = nullptr;
+std::atomic<TransientHudContent>* hudContent = nullptr;
+std::atomic<uint64_t>* hudUntilMs = nullptr;
+std::atomic<uint64_t>* overlayGeneration = nullptr;
 AppSettings& ViewerSettings() { return *viewerSettings; }
 ViewerWindowState& ViewerState() { return *viewerState; }
 }
 
-void InitializeViewerWindow(AppSettings& settings, ViewerWindowState& state) {
+void InitializeViewerWindow(AppSettings& settings, ViewerWindowState& state,
+                            std::atomic<bool>& fullscreen,
+                            std::atomic<uint64_t>& outputConfigurationGeneration,
+                            std::atomic<TransientHudContent>& transient,
+                            std::atomic<uint64_t>& volumeHudUntil,
+                            std::atomic<uint64_t>& overlay) {
     viewerSettings = &settings;
     viewerState = &state;
+    fullscreenState = &fullscreen; outputGeneration = &outputConfigurationGeneration;
+    hudContent = &transient; hudUntilMs = &volumeHudUntil; overlayGeneration = &overlay;
 }
 
 // Window interaction state belongs to the viewer rather than application-wide
@@ -541,7 +553,7 @@ LRESULT CALLBACK VideoHostSubclassProc(
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-void ToggleFullscreen(HWND hwnd, bool automaticStartup) {
+void ToggleFullscreen(HWND hwnd, bool automaticStartup, bool updateOutput) {
     if (!ViewerState().fullscreen) {
         GetWindowRect(hwnd, &ViewerState().lastWindowedRect);
         ViewerState().hasLastWindowedRect = true;
@@ -559,6 +571,7 @@ void ToggleFullscreen(HWND hwnd, bool automaticStartup) {
                      SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
         ShowCursor(FALSE);
         ViewerState().fullscreen = true;
+        fullscreenState->store(true, std::memory_order_release);
         ViewerState().autoFullscreen = automaticStartup;
     } else {
         SetWindowLongPtrW(hwnd, GWL_STYLE, ViewerState().previousStyle);
@@ -568,14 +581,15 @@ void ToggleFullscreen(HWND hwnd, bool automaticStartup) {
                      SWP_NOZORDER | SWP_NOOWNERZORDER);
         ShowCursor(TRUE);
         ViewerState().fullscreen = false;
+        fullscreenState->store(false, std::memory_order_release);
         ViewerState().autoFullscreen = false;
     }
+    if (updateOutput) outputGeneration->fetch_add(1, std::memory_order_acq_rel);
 }
 
-bool SelectedResolutionMatchesMonitor(HWND hwnd) {
+bool SelectedResolutionMatchesMonitor(HMONITOR monitor) {
     MONITORINFO monitorInfo{sizeof(monitorInfo)};
-    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if (!GetMonitorInfoW(monitor, &monitorInfo)) return false;
+    if (!monitor || !GetMonitorInfoW(monitor, &monitorInfo)) return false;
 
     const auto& video = CurrentVideoPreset();
     const int monitorWidth = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
@@ -583,3 +597,32 @@ bool SelectedResolutionMatchesMonitor(HWND hwnd) {
     return video.width == monitorWidth && video.height == monitorHeight;
 }
 
+void RestoreOneToOneWindow(HWND hwnd) {
+    if (!hwnd) return;
+    const auto& video = CurrentVideoPreset();
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(info)};
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
+    if (SelectedResolutionMatchesMonitor(monitor)) {
+        if (!ViewerState().fullscreen) ToggleFullscreen(hwnd);
+        hudContent->store(TransientHudContent::OneToOne, std::memory_order_release);
+    } else {
+        const DWORD style = static_cast<DWORD>(ViewerState().fullscreen ? ViewerState().previousStyle : GetWindowLongPtrW(hwnd, GWL_STYLE));
+        const SIZE outer = OuterSizeForClientPixels(video.width, video.height, style,
+            static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), EffectiveMonitorDpi(monitor, hwnd));
+        const int workWidth = info.rcWork.right - info.rcWork.left;
+        const int workHeight = info.rcWork.bottom - info.rcWork.top;
+        if (outer.cx <= workWidth && outer.cy <= workHeight) {
+            if (ViewerState().fullscreen) ToggleFullscreen(hwnd, false, false);
+            SetWindowPos(hwnd, nullptr, info.rcWork.left + (workWidth - outer.cx) / 2,
+                         info.rcWork.top + (workHeight - outer.cy) / 2, outer.cx, outer.cy,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            outputGeneration->fetch_add(1, std::memory_order_acq_rel);
+            hudContent->store(TransientHudContent::OneToOne, std::memory_order_release);
+        } else {
+            hudContent->store(TransientHudContent::OneToOneUnavailable, std::memory_order_release);
+        }
+    }
+    hudUntilMs->store(GetTickCount64() + 1500, std::memory_order_release);
+    overlayGeneration->fetch_add(1, std::memory_order_relaxed);
+}

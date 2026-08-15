@@ -54,7 +54,10 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
     InitCommonControlsEx(&commonControls);
 
     runtime.capture.settings = LoadSettings();
-    InitializeViewerWindow(runtime.capture.settings, runtime.viewerWindow);
+    InitializeViewerWindow(runtime.capture.settings, runtime.viewerWindow,
+                           runtime.fullscreen, runtime.outputConfigurationGeneration,
+                           runtime.transientHudContent, runtime.capture.volumeHudUntilMs,
+                           runtime.capture.overlayGeneration);
     WasapiRenderer wasapiRenderer({
         runtime.capture.ring, runtime.audioActualBufferFrames, runtime.audioWasapiPaddingFrames,
         runtime.capture.audioCapturePacketFrames, runtime.audioRingFrames, runtime.audioResamplerFrames,
@@ -210,8 +213,12 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
     // Monitor-relative sizing deliberately restores the saved window ratio.
     // Do not let a coincidental capture/monitor resolution match replace that
     // restored size with startup fullscreen.
-    if (runtime.capture.settings.pixelPerfect && !runtime.capture.settings.relativeWindowSize &&
-        SelectedResolutionMatchesMonitor(hwnd)) {
+    MONITORINFO initialMonitorInfo{sizeof(initialMonitorInfo)};
+    GetMonitorInfoW(initialMonitor, &initialMonitorInfo);
+    const bool preserveSmallerRelativeWindow = runtime.capture.settings.relativeWindowSize &&
+        (initialClient.cx != initialMonitorInfo.rcMonitor.right - initialMonitorInfo.rcMonitor.left ||
+         initialClient.cy != initialMonitorInfo.rcMonitor.bottom - initialMonitorInfo.rcMonitor.top);
+    if (!preserveSmallerRelativeWindow && SelectedResolutionMatchesMonitor(initialMonitor)) {
         fwprintf(stderr,
                  L"[video] selected resolution matches monitor; entering borderless fullscreen.\n");
         ToggleFullscreen(hwnd, true);
@@ -327,6 +334,10 @@ int RunApplication(HINSTANCE hInst, PCWSTR commandLine, int show,
         }
         if (m.message == WM_KEYDOWN && m.wParam == VK_F2) {
             SendMessageW(hwnd, WM_OPEN_SETTINGS, 0, 0);
+            continue;
+        }
+        if (m.message == WM_KEYDOWN && m.wParam == VK_F5) {
+            SendMessageW(hwnd, WM_RESTORE_ONE_TO_ONE, 0, 0);
             continue;
         }
         TranslateMessage(&m);

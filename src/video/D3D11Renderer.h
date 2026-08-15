@@ -14,6 +14,9 @@ struct D3D11RendererRuntime {
     std::atomic<uint64_t>& overlayGeneration;
     std::atomic<uint64_t>& overlayRenderedFrames;
     std::atomic<uint64_t>& volumeHudUntilMs;
+    std::atomic<TransientHudContent>& transientHudContent;
+    std::atomic<bool>& fullscreen;
+    std::atomic<uint64_t>& outputConfigurationGeneration;
     std::atomic<int>& volumePercent;
     bool (*isEnglishUi)();
     std::wstring (*buildRuntimeOsdText)(int outputWidth, int outputHeight);
@@ -36,6 +39,7 @@ public:
     HRESULT presentUploaded();
     bool allowTearing() const;
     bool discardUpdateAvailable() const;
+    bool outputConfigurationChanged() const;
 
 private:
     class Impl;

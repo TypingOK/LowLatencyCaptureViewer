@@ -12,7 +12,7 @@ constexpr wchar_t kVideoPinName[] = L"Video";
 constexpr int kSampleRate = 48000;
 constexpr int kChannels = 2;
 constexpr int kBitsPerSample = 16;
-constexpr wchar_t kAppVersionLabel[] = L"v1.0.6.2 Beta";
+constexpr wchar_t kAppVersionLabel[] = L"v1.1.0";
 constexpr int kRecommendedCaptureBufferMs = 20;
 constexpr int kMaximumVolumePercent = 200;
 constexpr int kRecommendedWasapiBufferMs = 20;
@@ -27,7 +27,8 @@ enum class VolumeHudPosition { TopLeft, TopRight, BottomLeft, BottomRight };
 enum class VideoPreset { R1920x1080, R2560x1440, R3840x2160 };
 enum class PresentationMode { AllowTearing, VSync };
 enum class ScalingMode { Smooth, Sharp };
-enum class VideoPixelFormat { Auto, Nv12, Yuy2, Mjpeg, H264, Mpeg4 };
+enum class VideoPixelFormat { Auto, Nv12, Yuy2, Mjpeg };
+enum class TransientHudContent { Volume, OneToOne, OneToOneUnavailable };
 enum class UiLanguage { Auto, Korean, English };
 enum class InternalCaptureAudioState { Checking, Available, SeparateDeviceNeeded, Unknown };
 

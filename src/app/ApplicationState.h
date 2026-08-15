@@ -52,6 +52,9 @@ struct ApplicationState {
     std::atomic<int> volumePercent{100};
     std::atomic<bool> backgroundAudioMuted{false};
     std::atomic<uint64_t> volumeHudUntilMs{0};
+    std::atomic<TransientHudContent> transientHudContent{TransientHudContent::Volume};
+    std::atomic<bool> fullscreen{false};
+    std::atomic<uint64_t> outputConfigurationGeneration{0};
     std::atomic<uint64_t> overlayGeneration{1};
     std::atomic<uint64_t> overlayRenderedFrames{0};
     std::atomic<double> osdInputFps{0.0};

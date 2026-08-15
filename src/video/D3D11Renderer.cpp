@@ -1,6 +1,7 @@
 #include "video/D3D11Renderer.h"
 #include "diagnostics/Logger.h"
 #include "video/VideoTypes.h"
+#include "video/OutputLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +73,8 @@ public:
     UINT activeUploadSurface = 0;
     bool allowTearing = false;
     bool sharpScalingActive = false;
+    bool pixelPerfectBorders = false;
+    uint64_t outputConfigurationGeneration = 0;
     bool discardUpdateAvailable = false;
     bool occluded = false;
     uint64_t nextOcclusionTestMs = 0;
@@ -129,6 +132,8 @@ public:
         activeUploadSurface = 0;
         allowTearing = false;
         sharpScalingActive = false;
+        pixelPerfectBorders = false;
+        outputConfigurationGeneration = 0;
         discardUpdateAvailable = false;
         occluded = false;
         nextOcclusionTestMs = 0;
@@ -152,6 +157,7 @@ public:
             1L, clientRect.right - clientRect.left));
         outputHeight = static_cast<UINT>((std::max)(
             1L, clientRect.bottom - clientRect.top));
+        outputConfigurationGeneration = runtime_.outputConfigurationGeneration.load(std::memory_order_acquire);
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT |
                      D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         D3D_FEATURE_LEVEL featureLevel{};
@@ -258,7 +264,8 @@ public:
         }
         hr = videoDevice->CreateVideoProcessor(enumerator, 0, &processor);
         if (FAILED(hr)) return hr;
-        if (runtime_.settings.scalingMode == ScalingMode::Sharp) {
+        if (runtime_.settings.scalingMode == ScalingMode::Sharp &&
+            !(runtime_.settings.pixelPerfect && runtime_.fullscreen.load(std::memory_order_acquire))) {
             D3D11_VIDEO_PROCESSOR_FILTER_RANGE sharpness{};
             if (SUCCEEDED(enumerator->GetVideoProcessorFilterRange(
                     D3D11_VIDEO_PROCESSOR_FILTER_EDGE_ENHANCEMENT, &sharpness)) &&
@@ -474,10 +481,16 @@ public:
         RECT sourceRect{0, 0, width, height};
         RECT outputRect{0, 0, static_cast<LONG>(outputWidth),
                         static_cast<LONG>(outputHeight)};
+        RECT videoRect = outputRect;
+        if (runtime_.settings.pixelPerfect && runtime_.fullscreen.load(std::memory_order_acquire)) {
+            const VideoOutputLayout layout = CalculatePixelPerfectLayout(width, height, outputWidth, outputHeight);
+            videoRect = layout.video;
+            pixelPerfectBorders = layout.hasBorders;
+        }
         videoContext->VideoProcessorSetStreamSourceRect(processor, 0, TRUE,
                                                         &sourceRect);
         videoContext->VideoProcessorSetStreamDestRect(processor, 0, TRUE,
-                                                      &outputRect);
+                                                      &videoRect);
         videoContext->VideoProcessorSetOutputTargetRect(processor, TRUE,
                                                         &outputRect);
         D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputColor{};
@@ -519,12 +532,19 @@ public:
             &osdTextLayout);
         if (FAILED(hr)) return hr;
 
-        wchar_t volumeText[64]{};
-        swprintf_s(volumeText, runtime_.isEnglishUi() ? L"Volume  %d%%" : L"음량  %d%%",
-                   runtime_.volumePercent.load(std::memory_order_acquire));
+        const TransientHudContent content = runtime_.transientHudContent.load(std::memory_order_acquire);
+        wchar_t volumeText[96]{};
+        if (content == TransientHudContent::OneToOne) {
+            swprintf_s(volumeText, L"1:1 Pixel-perfect\n%u x %u", outputWidth, outputHeight);
+        } else if (content == TransientHudContent::OneToOneUnavailable) {
+            wcscpy_s(volumeText, runtime_.isEnglishUi() ? L"1:1 unavailable\nLarger than this display" : L"1:1 표시 불가\n현재 모니터보다 큼");
+        } else {
+            swprintf_s(volumeText, runtime_.isEnglishUi() ? L"Volume  %d%%" : L"음량  %d%%",
+                       runtime_.volumePercent.load(std::memory_order_acquire));
+        }
         hr = dwriteFactory->CreateTextLayout(
             volumeText, static_cast<UINT32>(wcslen(volumeText)),
-            volumeTextFormat, 228.0f, 36.0f, &volumeTextLayout);
+            volumeTextFormat, 228.0f, 62.0f, &volumeTextLayout);
         if (FAILED(hr)) return hr;
 
         osdCacheTarget->BeginDraw();
@@ -551,20 +571,14 @@ public:
         volumeCacheTarget->DrawTextLayout(
             D2D1::Point2F(16.0f, 10.0f), volumeTextLayout,
             volumeCacheTextBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        const D2D1_RECT_F volumeBarBackground =
-            D2D1::RectF(16.0f, 57.0f, 244.0f, 66.0f);
-        volumeCacheTarget->FillRectangle(
-            volumeBarBackground, volumeCacheBarBackgroundBrush);
-        D2D1_RECT_F volumeBar = volumeBarBackground;
-        const int volumeBarMaximum = runtime_.settings.allowVolumeBoost
-            ? kMaximumVolumePercent : 100;
-        volumeBar.right = volumeBar.left +
-            (volumeBarBackground.right - volumeBarBackground.left) *
-                runtime_.volumePercent.load(std::memory_order_acquire) /
-                static_cast<float>(volumeBarMaximum);
-        if (volumeBar.right > volumeBar.left) {
-            volumeCacheTarget->FillRectangle(volumeBar,
-                                             volumeCacheBarBrush);
+        if (content == TransientHudContent::Volume) {
+            const D2D1_RECT_F volumeBarBackground = D2D1::RectF(16.0f, 57.0f, 244.0f, 66.0f);
+            volumeCacheTarget->FillRectangle(volumeBarBackground, volumeCacheBarBackgroundBrush);
+            D2D1_RECT_F volumeBar = volumeBarBackground;
+            const int volumeBarMaximum = runtime_.settings.allowVolumeBoost ? kMaximumVolumePercent : 100;
+            volumeBar.right = volumeBar.left + (volumeBarBackground.right - volumeBarBackground.left) *
+                runtime_.volumePercent.load(std::memory_order_acquire) / static_cast<float>(volumeBarMaximum);
+            if (volumeBar.right > volumeBar.left) volumeCacheTarget->FillRectangle(volumeBar, volumeCacheBarBrush);
         }
         hr = volumeCacheTarget->EndDraw();
         return hr;
@@ -670,6 +684,10 @@ public:
             occluded = false;
             nextOcclusionTestMs = 0;
         }
+        if (pixelPerfectBorders) {
+            const float black[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            context->ClearRenderTargetView(backBufferRenderTarget, black);
+        }
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
         stream.Enable = TRUE;
         stream.pInputSurface = inputViews[activeUploadSurface];
@@ -689,6 +707,10 @@ public:
             nextOcclusionTestMs = GetTickCount64() + 50;
         }
         return hr;
+    }
+    bool outputConfigurationChanged() const {
+        return outputConfigurationGeneration !=
+            runtime_.outputConfigurationGeneration.load(std::memory_order_acquire);
     }
 private:
     D3D11RendererRuntime runtime_;
@@ -712,6 +734,9 @@ void D3D11Renderer::upload(const BYTE* pixels, UINT32 stride) {
     impl_->upload(pixels, stride);
 }
 HRESULT D3D11Renderer::presentUploaded() { return impl_->presentUploaded(); }
+bool D3D11Renderer::outputConfigurationChanged() const {
+    return impl_->outputConfigurationChanged();
+}
 bool D3D11Renderer::allowTearing() const { return impl_->allowTearing; }
 bool D3D11Renderer::discardUpdateAvailable() const {
     return impl_->discardUpdateAvailable;
